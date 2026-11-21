@@ -1,0 +1,14 @@
+{
+    "life": {
+        "context_name": "life",
+        "menu_name": {
+            "appmenu.life": {
+                "en": "life",
+                "en-tts": "life",
+                "fr": "life",
+                "ja": "life",
+                "zh": "life"
+            }
+        }
+    }
+}
