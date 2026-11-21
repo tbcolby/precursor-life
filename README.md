@@ -1,57 +1,61 @@
-# Conway's Life
+# precursor-life
 
-Conway's Game of Life cellular automaton for the [Precursor](https://precursor.dev) handheld, with 10 classic patterns, cell editor, and adjustable speed on the 336x536 monochrome 1-bit display.
+Conway's Game of Life for [Precursor](https://precursor.dev): B3/S23 on an 84x104 grid of 4-pixel cells, with ten classic patterns, a cell editor and adjustable speed.
+
+## Rules and edges
+
+- **B3/S23**: a dead cell with exactly 3 live neighbours is born; a live cell with 2 or 3 survives; everything else dies.
+- **Edge rule is explicit and switchable (W)**: `wrap` is a torus (opposite edges are neighbours); `dead edge` treats everything off the grid as dead, so a Gosper gun's gliders leave instead of eventually hitting the gun. The current edge shows in the status line.
+- Two persistent buffers, no allocation per generation; no `%` or division in the step.
 
 ## Features
 
-- **B3/S23 rules** — Standard Conway's Game of Life with toroidal wrap
-- **84x114 grid** — 4px cells on the monochrome display
-- **10 classic patterns** — Glider, Blinker, Toad, Beacon, Pulsar, LWSS, R-pentomino, Diehard, Acorn, Gosper Gun
-- **Cell editor** — Draw patterns with crosshair cursor
-- **Random fill** — ~25% density random seeding
-- **Adjustable speed** — 50ms to 1000ms per generation
-- **Pause & step** — Single-step through generations
-- **Generation/population counter** — Live stats in header
+- Patterns: Glider, Blinker, Toad, Beacon, Pulsar, LWSS, R-pentomino, Diehard, Acorn, Gosper Gun; Random (25 % fill, seeded from the TRNG) and Empty (opens the editor).
+- Cell editor with a frame cursor. Leaving it keeps the pause state you had.
+- Only cells that changed since the last generation are redrawn; the full board is drawn on key presses and when the app comes to the front.
+- The pump runs only while the app is in front and a simulation is running (not paused, not in the editor, not in the pattern list). Speed 50 to 1000 ms per generation.
+- R resets to the starting pattern; after Random it draws a fresh random board.
 
-## Architecture
+## Keys
 
-- `grid.rs` — Grid struct, B3/S23 step, toroidal neighbors, pattern stamps, random fill
-- `app.rs` — 3-state machine (PatternSelect → Running ↔ Editor)
-- `ui.rs` — Run-length cell rendering, crosshair editor, pattern menu
-- `main.rs` — Xous event loop with ticktimer auto-step
+| Screen | Keys |
+|---|---|
+| Pattern list | Up/Down pick, Enter start, W toggle edge rule, Backspace or F4 quit |
+| Running | Space pause/run, Enter step (paused), Right faster, Left slower, R reset, E editor, W edge rule, Backspace or F4 back to the list |
+| Editor | Arrows move, Enter or Space toggle a cell, C clear, F1 run, Backspace or F4 back to the running view (paused state kept) |
 
-## Controls
+The menu key (centre of the D-pad) is consumed by Xous and never reaches the app.
 
-| Key | Action |
-|-----|--------|
-| Up/Down | Browse patterns / Move cursor |
-| Enter | Start / Toggle cell / Step (paused) |
-| Space | Pause/Resume / Toggle cell |
-| Left/Right | Adjust speed / Move cursor |
-| E | Open editor |
-| R | Reset pattern |
-| C | Clear grid (editor) |
-| Backspace | Run from editor |
-| Menu (∴) | Back/Quit |
+## Storage
 
----
+None. Nothing is saved.
 
-## Development
+## Limitations
 
-This app was developed using the methodology described in [xous-dev-toolkit](https://github.com/tbcolby/xous-dev-toolkit) — an LLM-assisted approach to Precursor app development on macOS ARM64.
+- Layout (the 416-pixel board plus status line) has not been checked on a device. Renode capture not yet run: `capture.py` is written but not executed; verification so far is the hosted build, clippy, lint and host tests.
+- 4-pixel cells only; a 2-pixel grid is not offered.
+- The status line is a single line of small text and may be cut off on narrow glyph widths.
 
----
+## Building
+
+```bash
+bin/integrate --xous-root ~/xous-core --grade ~/Dev/precursor/precursor-life
+```
+
+Host tests alone: `cd core && cargo test`.
+
+## Layout
+
+```
+core/src/lib.rs        B3/S23 engine, edge rules, seeding, changed-cell list
+core/src/patterns.rs   pattern tables
+core/src/tests.rs      rule truth table, still lifes, blinker/glider/pulsar/LWSS/Diehard/Gosper gun, wrap vs dead edge
+src/main.rs, app.rs    GAM registration, pump speed/focus control, keys, drawing
+capture.py             Renode capture sequence (not yet run)
+```
+
+Game of Death (`precursor-death`) runs the same kind of grid with arbitrary B/S rules; each app keeps its own engine in its own `core/`. A shared grid engine is a candidate for `precursor-appkit-core`.
 
 ## Author
 
-Made by Tyler Colby — [Colby's Data Movers, LLC](https://colbysdatamovers.com)
-
-Contact: [tyler@colbysdatamovers.com](mailto:tyler@colbysdatamovers.com) | [GitHub Issues](https://github.com/tbcolby/precursor-life/issues)
-
----
-
-## License
-
-Licensed under the Apache License, Version 2.0.
-
-See [LICENSE](LICENSE) for the full text.
+Tyler Colby, [Colby's Data Movers, LLC](https://colbysdatamovers.com). Licensed under the Apache License, Version 2.0 (see [LICENSE](LICENSE)).
