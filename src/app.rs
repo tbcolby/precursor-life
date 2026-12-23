@@ -295,7 +295,7 @@ impl App {
         };
         let go = if self.paused { "space run · ⏎ one step" } else { "space pause · ← slower → faster" };
         let mut y = self.panel_top() + 2 + self.screen.line_height(GlyphStyle::Regular);
-        for line in [news.as_str(), go, "r start over · e draw · w edges · ⌫ patterns"] {
+        for line in [news.as_str(), go, "r start over · e draw · w edges · Backspace patterns"] {
             y += self.screen.text(y, GlyphStyle::Small, line);
         }
     }
@@ -327,7 +327,7 @@ impl App {
         let mut ty = self.panel_top() + 2;
         ty += self.screen.text(ty, GlyphStyle::Regular, &format!("edit ({x},{y}) · {count} alive"));
         let here = format!("{} · {n} neighbour{} · {fate}", if alive { "alive" } else { "empty" }, if n == 1 { "" } else { "s" });
-        for line in [here.as_str(), &goal, "arrows move · ⏎ cell · c clear · F1 run · ⌫ done"] {
+        for line in [here.as_str(), &goal, "arrows move · ⏎ cell · c clear · F1 run · Backspace done"] {
             ty += self.screen.text(ty, GlyphStyle::Small, line);
         }
     }
@@ -370,7 +370,7 @@ impl App {
         match self.view {
             View::Select => {
                 let top = self.screen.header("Life");
-                let bottom = self.screen.footer("↑↓ pick · ⏎ start · w edges · ⌫ quit");
+                let bottom = self.screen.footer("↑↓ pick · ⏎ start · w edges · Backspace quit");
                 let lh = self.screen.line_height(GlyphStyle::Small);
                 let notes = bottom - 6 * lh;
                 let mut items = vec![String::from("Snowflake"), "Random soup".into()];
