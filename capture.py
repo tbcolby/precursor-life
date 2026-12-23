@@ -17,13 +17,13 @@ def run(ctl, outdir) -> int:
             failures += 1
 
     shot("01_patterns.png")
-    ctl.inject_line("")  # Enter: start the Glider
+    ctl.inject_line("")  # Enter: a snowflake
     ctl.sleep(2.0)
     shot("02_running.png")
     ctl.timed_key("BackSpace", after=1.0)  # back to the list
     ctl.timed_key("Down", after=1.0)
     ctl.timed_key("Down", after=1.0)
-    ctl.inject_line("")  # Enter: Toad
+    ctl.inject_line("")  # Enter: Gosper Gun
     ctl.sleep(2.0)
-    shot("03_toad.png")
+    shot("03_gosper_gun.png")
     return failures

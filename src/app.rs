@@ -2,18 +2,22 @@
 //! edge rules, patterns and seeding are in `life-core`.
 
 use gam::menu::Point;
-use gam::PixelColor;
-use life_core::{Edge, Life, PATTERNS, RANDOM_DENSITY};
+use gam::{GlyphStyle, PixelColor};
+use life_core::{next_state, Best, Edge, Life, CHALLENGE_CELLS, FLAKE_DENSITY, FLAKE_SIZE, PATTERNS, RANDOM_DENSITY};
 use precursor_appkit::keys::Key;
 use precursor_appkit::layout::ListState;
 use precursor_appkit::rng::Trng;
-use precursor_appkit::screen::Screen;
+use precursor_appkit::screen::{Screen, MARGIN};
+use precursor_appkit::store::Store;
 
 /// Pixels per cell edge.
 const CELL: isize = 4;
 const SPEED_MIN: usize = 50;
 const SPEED_MAX: usize = 1000;
 const SPEED_STEP: usize = 50;
+/// PDDB dictionary and key for the records.
+const DICT: &str = "life";
+const BEST_KEY: &str = "best";
 
 #[derive(PartialEq, Eq)]
 pub enum Action {
@@ -28,12 +32,34 @@ enum View {
     Editor,
 }
 
-/// What the grid was started from (so R can reset it).
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What the grid was started from (so R can start it again).
+#[derive(Clone, PartialEq, Eq)]
 enum Start {
-    Pattern(usize),
+    Snowflake,
     Random,
-    Empty,
+    Pattern(usize),
+    /// Drawn by hand: the cells as they were when the editor was left.
+    Drawing(Vec<u8>),
+}
+
+impl Start {
+    fn name(&self) -> &'static str {
+        match self {
+            Start::Snowflake => "Snowflake",
+            Start::Random => "Random soup",
+            Start::Pattern(i) => PATTERNS[*i].name,
+            Start::Drawing(_) => "Your drawing",
+        }
+    }
+
+    fn about(&self) -> &'static str {
+        match self {
+            Start::Snowflake => "a new one every time",
+            Start::Random => "a quarter of the cells alive",
+            Start::Pattern(i) => PATTERNS[*i].about,
+            Start::Drawing(_) => "made by hand",
+        }
+    }
 }
 
 pub struct App {
@@ -47,10 +73,28 @@ pub struct App {
     paused: bool,
     speed_ms: usize,
     cursor: (usize, usize),
+    /// The drawing changed since the editor was opened.
+    edited: bool,
+    /// Live cells this run began with.
+    began_with: u32,
+    store: Store,
+    best: Best,
+    /// False if the stored records couldn't be read: then they aren't overwritten.
+    can_save: bool,
+    /// This run set a record.
+    record: bool,
 }
 
 impl App {
     pub fn new(screen: Screen, trng: Trng) -> Self {
+        let store = Store::open(DICT);
+        let (best, can_save) = match store.load::<Best>(BEST_KEY) {
+            Ok(b) => (b.unwrap_or_default(), true),
+            Err(e) => {
+                log::error!("couldn't read the records: {:?}", e);
+                (Best::default(), false)
+            }
+        };
         Self {
             screen,
             trng,
@@ -58,10 +102,16 @@ impl App {
             view: View::Select,
             list: ListState::default(),
             visible: 1,
-            start: Start::Random,
+            start: Start::Snowflake,
             paused: false,
-            speed_ms: 200,
+            speed_ms: 100,
             cursor: (life_core::GRID_W / 2, life_core::GRID_H / 2),
+            edited: false,
+            began_with: 0,
+            store,
+            best,
+            can_save,
+            record: false,
         }
     }
 
@@ -72,7 +122,7 @@ impl App {
 
     pub fn interval_ms(&self) -> usize { self.speed_ms }
 
-    fn entries() -> usize { PATTERNS.len() + 2 }
+    fn entries() -> usize { PATTERNS.len() + 3 }
 
     fn begin(&mut self, start: Start) {
         self.start = start;
@@ -81,21 +131,53 @@ impl App {
         self.view = View::Running;
     }
 
+    /// Start again from generation 0: the same pattern or drawing, or a new
+    /// random board.
     fn reset(&mut self) {
-        match self.start {
-            Start::Pattern(i) => self.life.load_pattern(&PATTERNS[i]),
-            Start::Random => {
-                // Cosmetic randomness: the seed is from the TRNG, the board from SimRng.
-                let seed = self.trng.try_u32().unwrap_or(0x1234_5678);
-                self.life.randomise(&mut precursor_appkit::entropy::SimRng::new(seed), RANDOM_DENSITY);
-            }
-            Start::Empty => self.life.clear(),
+        // Cosmetic randomness: the seed is from the TRNG, the board from SimRng.
+        let seed = self.trng.try_u32().unwrap_or(0x1234_5678);
+        let mut rng = precursor_appkit::entropy::SimRng::new(seed);
+        match &self.start {
+            Start::Snowflake => self.life.snowflake(&mut rng, FLAKE_SIZE, FLAKE_DENSITY),
+            Start::Random => self.life.randomise(&mut rng, RANDOM_DENSITY),
+            Start::Pattern(i) => self.life.load_pattern(&PATTERNS[*i]),
+            Start::Drawing(cells) => self.life.restore(cells),
         }
+        self.began_with = self.life.population();
+        self.record = false;
     }
 
-    fn open_editor(&mut self, paused_after: bool) {
-        self.paused = paused_after;
+    fn open_editor(&mut self) {
+        self.edited = false;
         self.view = View::Editor;
+    }
+
+    /// Back to the running view. A changed board becomes a drawing: it starts
+    /// at generation 0 and R brings it back.
+    fn close_editor(&mut self) {
+        if self.edited {
+            self.start = Start::Drawing(self.life.snapshot());
+            self.reset();
+        }
+        self.view = View::Running;
+    }
+
+    /// One generation, by the pump or by hand. True if the run just ended.
+    fn advance(&mut self) -> bool {
+        let before = self.life.outcome();
+        self.life.step();
+        let Some(o) = self.life.outcome().filter(|_| before.is_none()) else { return false };
+        self.record = match self.start {
+            Start::Snowflake | Start::Random => self.best.random_ended(o),
+            Start::Drawing(_) => self.best.drawing_ended(self.began_with, o),
+            Start::Pattern(_) => false,
+        };
+        if self.record && self.can_save {
+            if let Err(e) = self.store.save(BEST_KEY, &self.best) {
+                log::error!("couldn't save the records: {:?}", e);
+            }
+        }
+        true
     }
 
     pub fn on_key(&mut self, key: Key) -> Action {
@@ -104,12 +186,17 @@ impl App {
                 Key::Up => self.list.step(-1, Self::entries(), self.visible),
                 Key::Down => self.list.step(1, Self::entries(), self.visible),
                 Key::Enter => match self.list.selected {
-                    i if i < PATTERNS.len() => self.begin(Start::Pattern(i)),
-                    i if i == PATTERNS.len() => self.begin(Start::Random),
+                    0 => self.begin(Start::Snowflake),
+                    1 => self.begin(Start::Random),
+                    i if i < PATTERNS.len() + 2 => self.begin(Start::Pattern(i - 2)),
                     _ => {
-                        self.start = Start::Empty;
+                        // Your last drawing if there is one, else an empty board.
+                        if !matches!(self.start, Start::Drawing(_)) {
+                            self.start = Start::Drawing(Vec::new());
+                        }
                         self.reset();
-                        self.open_editor(true);
+                        self.paused = true;
+                        self.open_editor();
                     }
                 },
                 Key::Char('w' | 'W') => self.life.set_edge(self.life.edge().toggle()),
@@ -118,11 +205,13 @@ impl App {
             },
             View::Running => match key {
                 Key::Char(' ') => self.paused = !self.paused,
-                Key::Enter if self.paused => self.life.step(),
+                Key::Enter if self.paused => {
+                    self.advance();
+                }
                 Key::Right => self.speed_ms = self.speed_ms.saturating_sub(SPEED_STEP).max(SPEED_MIN),
                 Key::Left => self.speed_ms = (self.speed_ms + SPEED_STEP).min(SPEED_MAX),
                 Key::Char('r' | 'R') => self.reset(),
-                Key::Char('e' | 'E') => self.open_editor(self.paused),
+                Key::Char('e' | 'E') => self.open_editor(),
                 Key::Char('w' | 'W') => self.life.set_edge(self.life.edge().toggle()),
                 k if k.is_back() => self.view = View::Select,
                 _ => {}
@@ -135,14 +224,20 @@ impl App {
                     Key::Down => *y = (*y + 1).min(h - 1),
                     Key::Left => *x = x.saturating_sub(1),
                     Key::Right => *x = (*x + 1).min(w - 1),
-                    Key::Enter | Key::Char(' ') => self.life.toggle(*x, *y),
-                    Key::Char('c' | 'C') => self.life.clear(),
+                    Key::Enter | Key::Char(' ') => {
+                        self.life.toggle(*x, *y);
+                        self.edited = true;
+                    }
+                    Key::Char('c' | 'C') => {
+                        self.life.clear();
+                        self.edited = true;
+                    }
                     // F1 runs; Backspace/F4 leave the editor keeping the pause state.
                     Key::F(1) => {
+                        self.close_editor();
                         self.paused = false;
-                        self.view = View::Running;
                     }
-                    k if k.is_back() => self.view = View::Running,
+                    k if k.is_back() => self.close_editor(),
                     _ => {}
                 }
             }
@@ -157,11 +252,15 @@ impl App {
         if !self.animating() {
             return;
         }
-        self.life.step();
+        let ended = self.advance();
         let (dark, light): (Vec<_>, Vec<_>) = self.life.changed().partition(|&(_, _, alive)| alive);
         self.screen.fill_rects(dark.iter().map(|&(x, y, _)| self.cell_rect(x, y)), PixelColor::Dark);
         self.screen.fill_rects(light.iter().map(|&(x, y, _)| self.cell_rect(x, y)), PixelColor::Light);
-        self.draw_status();
+        if ended {
+            self.draw_panel();
+        } else {
+            self.draw_count();
+        }
         self.screen.flush();
     }
 
@@ -172,20 +271,85 @@ impl App {
         (tl, Point::new(tl.x + CELL - 1, tl.y + CELL - 1))
     }
 
-    fn draw_status(&self) {
-        let hint = match self.view {
-            View::Running if self.paused => "paused  ␣ run  ⏎ step  e edit  r reset  ⌫ back",
-            View::Running => "␣ pause  ←→ speed  e edit  r reset  ⌫ back",
-            _ => "",
+    /// Top of the text area under the board.
+    fn panel_top(&self) -> isize { self.life.height() as isize * CELL + 2 }
+
+    /// The line that changes every generation.
+    fn draw_count(&self) {
+        self.screen.text(
+            self.panel_top() + 2,
+            GlyphStyle::Regular,
+            &format!("{} · gen {} · {} alive", self.start.name(), self.life.generation(), self.life.population()),
+        );
+    }
+
+    /// The text under the board while running.
+    fn draw_panel(&self) {
+        self.clear_panel();
+        self.draw_count();
+        let news = match self.life.outcome() {
+            Some(o) if self.record => format!("A new record! {}", o.text()),
+            Some(o) => o.text(),
+            None if self.life.population() == 0 => "Nobody here. Press e to draw.".into(),
+            None => format!("{} · {} ms a step · {}", self.start.about(), self.speed_ms, self.life.edge().label()),
         };
-        self.screen.footer(&format!(
-            "g{} p{} {}ms {}  {}",
-            self.life.generation(),
-            self.life.population(),
-            self.speed_ms,
-            self.life.edge().label(),
-            hint
-        ));
+        let go = if self.paused { "space run · ⏎ one step" } else { "space pause · ← slower → faster" };
+        let mut y = self.panel_top() + 2 + self.screen.line_height(GlyphStyle::Regular);
+        for line in [news.as_str(), go, "r start over · e draw · w edges · ⌫ patterns"] {
+            y += self.screen.text(y, GlyphStyle::Small, line);
+        }
+    }
+
+    fn clear_panel(&self) {
+        let (y, size) = (self.panel_top(), self.screen.size());
+        self.screen.fill(Point::new(0, y), Point::new(size.x - 1, size.y - 1), PixelColor::Light);
+        self.screen.line(Point::new(0, y), Point::new(size.x - 1, y));
+    }
+
+    /// The text under the board while drawing: what the rule will do to the
+    /// cell under the cursor.
+    fn draw_editor_panel(&self) {
+        self.clear_panel();
+        let (x, y) = self.cursor;
+        let (alive, n) = (self.life.get(x, y), self.life.neighbours(x, y));
+        let fate = match (alive, next_state(alive, n)) {
+            (true, true) => "lives on",
+            (true, false) => "will die",
+            (false, true) => "will be born",
+            (false, false) => "stays empty",
+        };
+        let count = self.life.population();
+        let goal = if self.best.drawing > 0 {
+            format!("Best with {CHALLENGE_CELLS} cells or fewer: {} generations ({} cells)", self.best.drawing, self.best.cells)
+        } else {
+            format!("Challenge: draw {CHALLENGE_CELLS} cells or fewer that last longest")
+        };
+        let mut ty = self.panel_top() + 2;
+        ty += self.screen.text(ty, GlyphStyle::Regular, &format!("edit ({x},{y}) · {count} alive"));
+        let here = format!("{} · {n} neighbour{} · {fate}", if alive { "alive" } else { "empty" }, if n == 1 { "" } else { "s" });
+        for line in [here.as_str(), &goal, "arrows move · ⏎ cell · c clear · F1 run · ⌫ done"] {
+            ty += self.screen.text(ty, GlyphStyle::Small, line);
+        }
+    }
+
+    /// A dark frame with a light one around it, so it shows on any board.
+    fn draw_cursor(&self) {
+        let (tl, br) = self.cell_rect(self.cursor.0, self.cursor.1);
+        let ring = |d: isize, colour| {
+            let (a, b) = (Point::new(tl.x - d, tl.y - d), Point::new(br.x + d, br.y + d));
+            let sides = [
+                (a, Point::new(b.x, a.y)),
+                (Point::new(a.x, b.y), b),
+                (a, Point::new(a.x, b.y)),
+                (Point::new(b.x, a.y), b),
+            ];
+            self.screen.fill_rects(sides, colour);
+        };
+        for (d, colour) in
+            [(1, PixelColor::Light), (2, PixelColor::Dark), (3, PixelColor::Dark), (4, PixelColor::Light)]
+        {
+            ring(d, colour);
+        }
     }
 
     fn draw_grid(&self) {
@@ -205,28 +369,41 @@ impl App {
         self.screen.clear();
         match self.view {
             View::Select => {
-                let top = self.screen.header(&format!("Life  {}", self.life.edge().label()));
-                let bottom = self.screen.footer("↑↓ pick  ⏎ start  w edge  ⌫ quit");
-                let mut items: Vec<String> = PATTERNS.iter().map(|p| p.name.to_string()).collect();
-                items.push("Random".into());
-                items.push("Empty (editor)".into());
-                self.visible = self.screen.list(top, bottom, &items, &self.list);
+                let top = self.screen.header("Life");
+                let bottom = self.screen.footer("↑↓ pick · ⏎ start · w edges · ⌫ quit");
+                let lh = self.screen.line_height(GlyphStyle::Small);
+                let notes = bottom - 6 * lh;
+                let mut items = vec![String::from("Snowflake"), "Random soup".into()];
+                items.extend(PATTERNS.iter().map(|p| format!("{} · {}", p.name, p.about)));
+                items.push("Draw your own".into());
+                self.visible = self.screen.list(top, notes - 4, &items, &self.list);
+                self.screen.line(Point::new(MARGIN, notes), Point::new(self.screen.size().x - MARGIN, notes));
+                let record = match self.best.random {
+                    0 => String::new(),
+                    n => format!("Longest random run: {n} generations."),
+                };
+                self.screen.para(
+                    notes + 4,
+                    bottom,
+                    GlyphStyle::Small,
+                    &format!(
+                        "A cell with two or three neighbours lives on. An empty square with exactly three comes alive. \
+                         All the others die or stay empty. That is the whole game.\nEdges: {}.\n{record}",
+                        match self.life.edge() {
+                            Edge::Wrap => "wrap around, left meets right",
+                            Edge::Dead => "dead, nothing lives beyond them",
+                        }
+                    ),
+                );
             }
             View::Running => {
                 self.draw_grid();
-                self.draw_status();
+                self.draw_panel();
             }
             View::Editor => {
                 self.draw_grid();
-                let (tl, br) = self.cell_rect(self.cursor.0, self.cursor.1);
-                // Cursor: a frame one cell wider than the cell, so it shows on live and dead cells.
-                self.screen.frame(Point::new(tl.x - 2, tl.y - 2), Point::new(br.x + 2, br.y + 2), 1);
-                self.screen.footer(&format!(
-                    "edit ({},{}) p{}  arrows move  ⏎ toggle  c clear  F1 run  ⌫ back",
-                    self.cursor.0,
-                    self.cursor.1,
-                    self.life.population()
-                ));
+                self.draw_cursor();
+                self.draw_editor_panel();
             }
         }
         self.screen.flush();
