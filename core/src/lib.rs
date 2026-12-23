@@ -11,15 +11,28 @@
 use precursor_appkit_core::entropy::{below, Entropy};
 
 mod best;
+mod grid;
+mod history;
+mod numerals;
 mod patterns;
+mod pulse;
+mod rle;
 mod watch;
 pub use best::{Best, CHALLENGE_CELLS};
+pub use grid::{Grid, Runs};
+pub use numerals::{number, star, DIGIT_H};
 pub use patterns::{Pattern, PATTERNS};
+use history::History;
+pub use pulse::Pulse;
+pub use rle::{from_rle, to_rle};
 pub use watch::{Outcome, Watch};
 
-/// Default grid: 4x4-pixel cells, 336 x 416 px.
+/// The usual board: 4x4-pixel cells, 336 x 416 px.
 pub const GRID_W: usize = 84;
 pub const GRID_H: usize = 104;
+/// The board for small patterns: 8x8-pixel cells in the same place.
+pub const SMALL_W: usize = 42;
+pub const SMALL_H: usize = 52;
 /// Random fill density in percent.
 pub const RANDOM_DENSITY: u32 = 25;
 /// Snowflake start: width of the square it fills, and its fill density in percent.
@@ -54,175 +67,201 @@ impl Edge {
 /// The B3/S23 rule on a neighbour count.
 pub fn next_state(alive: bool, neighbours: u8) -> bool { matches!((alive, neighbours), (true, 2) | (_, 3)) }
 
-/// A Life grid with two persistent buffers (no allocation per generation).
+/// A board, its rule at the edge, how far it has come and the way back.
 pub struct Life {
-    w: usize,
-    h: usize,
-    cells: Vec<u8>,
-    next: Vec<u8>,
+    grid: Grid,
     edge: Edge,
     generation: u32,
+    /// The latest generation reached. Below it the run is being watched again.
+    furthest: u32,
     population: u32,
-    /// Indices that changed state in the most recent [`step`](Life::step).
-    changed: Vec<u32>,
+    /// Cells that have been alive since this run began.
+    trail: Vec<u32>,
     watch: Watch,
+    history: History,
 }
 
 impl Life {
     pub fn new(edge: Edge) -> Self { Self::with_size(GRID_W, GRID_H, edge) }
 
+    /// A board of 3 to 128 cells across.
     pub fn with_size(w: usize, h: usize, edge: Edge) -> Self {
-        let (w, h) = (w.max(3), h.max(3));
+        let grid = Grid::new(w.clamp(3, 128), h.max(3));
         Self {
-            w,
-            h,
-            cells: vec![0; w * h],
-            next: vec![0; w * h],
+            trail: vec![0; grid.words().len()],
+            grid,
             edge,
             generation: 0,
+            furthest: 0,
             population: 0,
-            changed: Vec::new(),
             watch: Watch::default(),
+            history: History::default(),
         }
     }
 
-    pub fn width(&self) -> usize { self.w }
-    pub fn height(&self) -> usize { self.h }
+    /// An empty board of another size (or this one).
+    pub fn resize(&mut self, w: usize, h: usize) {
+        if (w, h) != (self.width(), self.height()) {
+            self.grid = Grid::new(w.clamp(3, 128), h.max(3));
+            self.trail = vec![0; self.grid.words().len()];
+        }
+        self.clear();
+    }
+
+    pub fn width(&self) -> usize { self.grid.width() }
+    pub fn height(&self) -> usize { self.grid.height() }
     pub fn generation(&self) -> u32 { self.generation }
     pub fn population(&self) -> u32 { self.population }
     pub fn edge(&self) -> Edge { self.edge }
     pub fn set_edge(&mut self, edge: Edge) {
         self.edge = edge;
+        self.forget();
+    }
+
+    /// What was known about this run no longer holds.
+    fn forget(&mut self) {
         self.watch.forget();
+        self.history.clear();
+        self.furthest = self.generation;
     }
 
     /// How this run ended, once it has died out or started to repeat.
-    pub fn outcome(&self) -> Option<Outcome> { self.watch.outcome() }
+    pub fn outcome(&self) -> Option<Outcome> { self.watch.outcome().filter(|_| self.generation == self.furthest) }
+
+    /// Generations [`back`](Life::back) can go.
+    pub fn can_go_back(&self) -> usize { self.history.steps() }
 
     /// Cells whose state changed in the last step, as `(x, y, now_alive)`.
     pub fn changed(&self) -> impl Iterator<Item = (usize, usize, bool)> + '_ {
-        self.changed.iter().map(|&i| {
-            let i = i as usize;
-            (i % self.w, i / self.w, self.cells[i] == 1)
+        (0..self.height()).flat_map(move |y| {
+            [true, false].into_iter().flat_map(move |alive| {
+                self.changed_runs(y, alive).flat_map(move |(x, n)| (x..x + n).map(move |x| (x, y, alive)))
+            })
         })
     }
 
+    /// Cells of row `y` that were just born (`alive`) or just died, as `(x, length)` runs.
+    pub fn changed_runs(&self, y: usize, alive: bool) -> Runs { self.grid.changed_runs(y, alive) }
+
     /// Alive cells in row `y` as `(start_x, len)` runs.
-    pub fn row_runs(&self, y: usize) -> Vec<(usize, usize)> {
-        let mut runs = Vec::new();
-        let row = &self.cells[y * self.w..(y + 1) * self.w];
-        let mut x = 0;
-        while x < self.w {
-            if row[x] == 1 {
-                let start = x;
-                while x < self.w && row[x] == 1 {
-                    x += 1;
-                }
-                runs.push((start, x - start));
-            } else {
-                x += 1;
-            }
-        }
-        runs
+    pub fn row_runs(&self, y: usize) -> Runs { self.grid.live_runs(y) }
+
+    /// Has this cell been alive since the run began?
+    pub fn was_here(&self, x: usize, y: usize) -> bool {
+        let stride = self.trail.len() / self.height();
+        self.trail[y * stride + x / 32] >> (x % 32) & 1 == 1
     }
 
-    pub fn get(&self, x: usize, y: usize) -> bool { x < self.w && y < self.h && self.cells[y * self.w + x] == 1 }
+    pub fn get(&self, x: usize, y: usize) -> bool { self.grid.get(x, y) }
 
     pub fn set(&mut self, x: usize, y: usize, alive: bool) {
-        if x < self.w && y < self.h {
-            let i = y * self.w + x;
-            match (self.cells[i] == 1, alive) {
-                (false, true) => self.population += 1,
-                (true, false) => self.population -= 1,
-                _ => return,
-            }
-            self.cells[i] = alive as u8;
-            self.watch.flip(i);
-            self.watch.forget();
+        if x < self.width() && y < self.height() && self.get(x, y) != alive {
+            let (i, old, new) = self.grid.flip(x, y);
+            self.watch.change(i, old, new);
+            self.population = if alive { self.population + 1 } else { self.population - 1 };
+            self.trail[i] |= new;
+            self.forget();
         }
     }
 
     pub fn toggle(&mut self, x: usize, y: usize) { self.set(x, y, !self.get(x, y)); }
 
     pub fn clear(&mut self) {
-        self.cells.fill(0);
+        self.grid.clear();
+        self.trail.fill(0);
         self.generation = 0;
+        self.furthest = 0;
         self.population = 0;
-        self.changed.clear();
+        self.history.clear();
         self.watch.clear();
     }
 
-    /// A copy of the cells, for [`restore`](Life::restore).
-    pub fn snapshot(&self) -> Vec<u8> { self.cells.clone() }
+    /// A copy of the cells, for [`restore`](Life::restore) on a board of this size.
+    pub fn snapshot(&self) -> Vec<u32> { self.grid.words().to_vec() }
 
     /// Put a [`snapshot`](Life::snapshot) back as generation 0.
-    pub fn restore(&mut self, cells: &[u8]) {
+    pub fn restore(&mut self, cells: &[u32]) {
         self.clear();
-        for (i, &c) in cells.iter().enumerate().take(self.w * self.h) {
-            if c == 1 {
-                self.set(i % self.w, i / self.w, true);
+        let stride = self.trail.len() / self.height();
+        for y in 0..self.height() {
+            for x in 0..self.width() {
+                if cells.get(y * stride + x / 32).is_some_and(|w| w >> (x % 32) & 1 == 1) {
+                    self.set(x, y, true);
+                }
             }
         }
     }
 
     /// Live neighbours of `(x, y)` under the current edge rule.
     pub fn neighbours(&self, x: usize, y: usize) -> u8 {
-        let (rows, cols) = (self.axis(y, self.h), self.axis(x, self.w));
-        let mut n = 0;
-        for (ri, r) in rows.iter().enumerate() {
-            for (ci, c) in cols.iter().enumerate() {
-                if let (Some(r), Some(c)) = (r, c) {
-                    if (ri, ci) != (1, 1) {
-                        n += self.cells[r * self.w + c];
-                    }
-                }
-            }
-        }
-        n
-    }
-
-    /// Indices `[before, self, after]` along an axis of length `len`;
-    /// `None` where the edge is dead. No `%` or division.
-    fn axis(&self, p: usize, len: usize) -> [Option<usize>; 3] {
-        let before = if p > 0 {
-            Some(p - 1)
-        } else if self.edge == Edge::Wrap {
-            Some(len - 1)
-        } else {
-            None
+        let near = |p: usize, d: isize, len: usize| match (p as isize + d, self.edge) {
+            (-1, Edge::Wrap) => Some(len - 1),
+            (-1, Edge::Dead) => None,
+            (q, Edge::Wrap) if q as usize == len => Some(0),
+            (q, _) => Some(q as usize), // beyond the board is dead
         };
-        let after = if p + 1 < len {
-            Some(p + 1)
-        } else if self.edge == Edge::Wrap {
-            Some(0)
-        } else {
-            None
-        };
-        [before, Some(p), after]
+        let around = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy))).filter(|&d| d != (0, 0));
+        around
+            .filter(|&(dx, dy)| match (near(x, dx, self.width()), near(y, dy, self.height())) {
+                (Some(x), Some(y)) => self.get(x, y),
+                _ => false,
+            })
+            .count() as u8
     }
 
     /// Advance one generation.
     pub fn step(&mut self) {
-        self.changed.clear();
-        self.watch.before_step();
-        let mut pop = 0;
-        for y in 0..self.h {
-            for x in 0..self.w {
-                let i = y * self.w + x;
-                let alive = self.cells[i] == 1;
-                let lives = next_state(alive, self.neighbours(x, y));
-                self.next[i] = lives as u8;
-                pop += lives as u32;
-                if lives != alive {
-                    self.changed.push(i as u32);
-                    self.watch.flip(i);
-                }
+        let new = self.generation == self.furthest;
+        if new {
+            self.watch.before_step();
+        }
+        self.grid.step(1 << 3, 1 << 2 | 1 << 3, self.edge == Edge::Wrap);
+        self.history.push(self.grid.diff());
+        self.generation += 1;
+        self.account();
+        if new {
+            self.furthest = self.generation;
+            self.watch.after_step(self.generation, self.population);
+        }
+    }
+
+    /// Bring the population and the fingerprint up to date with the grid's change.
+    fn account(&mut self) {
+        for (i, d) in self.grid.diff() {
+            let now = self.grid.words()[i];
+            self.population = self.population + (now & d).count_ones() - (!now & d).count_ones();
+            self.watch.change(i, now ^ d, now);
+            self.trail[i] |= now;
+        }
+    }
+
+    /// Up to `n` generations at once, less if the run ends on the way.
+    /// [`changed_runs`](Life::changed_runs) then covers all of them. `note` gets
+    /// every generation's number and population.
+    pub fn advance(&mut self, n: u32, mut note: impl FnMut(u32, u32)) {
+        if n == 1 {
+            self.step();
+            return note(self.generation, self.population);
+        }
+        let before = self.snapshot();
+        for _ in 0..n {
+            let known = self.outcome().is_some();
+            self.step();
+            note(self.generation, self.population);
+            if !known && self.outcome().is_some() {
+                break;
             }
         }
-        core::mem::swap(&mut self.cells, &mut self.next);
-        self.population = pop;
-        self.generation += 1;
-        self.watch.after_step(self.generation, pop);
+        self.grid.diff_from(&before);
+    }
+
+    /// One generation back. False if the way back is no longer known.
+    pub fn back(&mut self) -> bool {
+        let Some(change) = self.history.pop() else { return false };
+        self.grid.apply(change.into_iter());
+        self.generation -= 1;
+        self.account();
+        true
     }
 
     /// Stamp `pattern` centred on `(cx, cy)`; cells off the grid are
@@ -243,10 +282,10 @@ impl Life {
     /// Replace the grid with random cells at `density` percent.
     pub fn randomise<E: Entropy>(&mut self, rng: &mut E, density: u32) {
         self.clear();
-        for i in 0..self.cells.len() {
+        for i in 0..self.width() * self.height() {
             // SimRng never fails; with a failing source the grid stays empty.
             if below(rng, 100).map(|v| v < density).unwrap_or(false) {
-                self.set(i % self.w, i / self.w, true);
+                self.set(i % self.width(), i / self.width(), true);
             }
         }
     }
@@ -256,8 +295,8 @@ impl Life {
     /// rule treats all directions alike, so it unfolds like a snowflake.
     pub fn snowflake<E: Entropy>(&mut self, rng: &mut E, size: usize, density: u32) {
         self.clear();
-        let half = (size / 2).min(self.w / 2).min(self.h / 2);
-        let (cx, cy) = (self.w / 2, self.h / 2);
+        let half = (size / 2).min(self.width() / 2).min(self.height() / 2);
+        let (cx, cy) = (self.width() / 2, self.height() / 2);
         for a in 0..half {
             for b in a..half {
                 if !below(rng, 100).map(|v| v < density).unwrap_or(false) {
@@ -277,7 +316,7 @@ impl Life {
     /// Start from a pattern (cleared first).
     pub fn load_pattern(&mut self, pattern: &Pattern) {
         self.clear();
-        self.stamp(pattern, self.w / 2, self.h / 2);
+        self.stamp(pattern, self.width() / 2, self.height() / 2);
     }
 }
 

@@ -265,10 +265,10 @@ fn stamp_clips_at_the_edge_and_row_runs_report_cells() {
     l.stamp(pat("Pulsar"), 1, 1); // mostly off-grid; must not panic
     assert!(l.population() > 0);
     let mut l = from(10, 3, Edge::Dead, &[(1, 1), (2, 1), (3, 1), (7, 1)]);
-    assert_eq!(l.row_runs(1), vec![(1, 3), (7, 1)]);
-    assert!(l.row_runs(0).is_empty());
+    assert_eq!(l.row_runs(1).collect::<Vec<_>>(), vec![(1, 3), (7, 1)]);
+    assert!(l.row_runs(0).next().is_none());
     l.clear();
-    assert!(l.row_runs(1).is_empty());
+    assert!(l.row_runs(1).next().is_none());
 }
 
 #[test]
@@ -405,4 +405,184 @@ fn records_only_improve_and_the_challenge_has_a_cell_limit() {
     assert!(!b.drawing_ended(6, Outcome::Died { at: 50 }));
     let back: Best = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
     assert_eq!(back, b);
+}
+
+// ---- the word-at-a-time engine, the way back, the chart, the text format ------
+
+/// The rule cell by cell, to hold the engine against.
+fn slow_step(l: &Life) -> Vec<(usize, usize)> {
+    let mut v = Vec::new();
+    for y in 0..l.height() {
+        for x in 0..l.width() {
+            if next_state(l.get(x, y), l.neighbours(x, y)) {
+                v.push((x, y));
+            }
+        }
+    }
+    v
+}
+
+#[test]
+fn a_step_agrees_with_counting_every_cell_on_any_size_and_edge() {
+    for (w, h) in [(3, 3), (5, 9), (31, 7), (32, 8), (33, 6), (42, 52), (64, 5), (84, 20), (96, 4), (128, 5)] {
+        for edge in [Edge::Wrap, Edge::Dead] {
+            let mut l = Life::with_size(w, h, edge);
+            l.randomise(&mut SimRng::new((w * h) as u32), 35);
+            for g in 0..12 {
+                let want = slow_step(&l);
+                l.step();
+                assert_eq!(cells(&l), want, "{w}x{h} {edge:?} generation {g}");
+                assert_eq!(l.population() as usize, want.len());
+            }
+        }
+    }
+}
+
+#[test]
+fn going_back_retraces_every_generation_and_forward_again_repeats_it() {
+    let mut l = Life::new(Edge::Wrap);
+    l.randomise(&mut SimRng::new(3), 30);
+    let mut past = vec![(cells(&l), l.population())];
+    for _ in 0..30 {
+        l.step();
+        past.push((cells(&l), l.population()));
+    }
+    assert_eq!(l.can_go_back(), 30);
+    for g in (10..30).rev() {
+        assert!(l.back());
+        assert_eq!((cells(&l), l.population()), past[g], "back to {g}");
+        assert_eq!(l.generation() as usize, g);
+    }
+    for then in &past[11..=30] {
+        l.step();
+        assert_eq!((cells(&l), l.population()), *then, "forward to {}", l.generation());
+    }
+    // A change by hand ends the way back.
+    l.toggle(0, 0);
+    assert!(!l.back());
+}
+
+#[test]
+fn the_way_back_forgets_the_oldest_steps_but_never_goes_wrong() {
+    let mut l = Life::new(Edge::Wrap);
+    l.load_pattern(pat("Acorn"));
+    for _ in 0..900 {
+        l.step();
+    }
+    let n = l.can_go_back();
+    assert!((40..900).contains(&n), "{n}");
+    while l.back() {}
+    assert_eq!(l.generation() as usize, 900 - n);
+    let mut again = Life::new(Edge::Wrap);
+    again.load_pattern(pat("Acorn"));
+    for _ in 0..900 - n {
+        again.step();
+    }
+    assert_eq!(cells(&l), cells(&again));
+}
+
+// Going back past the end and forward again must name the same generation.
+#[test]
+fn an_outcome_survives_going_back() {
+    let mut l = Life::new(Edge::Dead);
+    l.load_pattern(pat("Diehard"));
+    let o = run_until_outcome(&mut l, 140);
+    for _ in 0..20 {
+        l.back();
+    }
+    assert_eq!(l.outcome(), None);
+    for _ in 0..19 {
+        l.step();
+        assert_eq!(l.outcome(), None);
+    }
+    l.step();
+    assert_eq!(l.outcome(), Some(o));
+}
+
+#[test]
+fn the_trail_remembers_where_life_has_been() {
+    let mut l = Life::with_size(30, 30, Edge::Dead);
+    l.stamp(pat("Glider"), 5, 5);
+    let start = cells(&l);
+    for _ in 0..40 {
+        l.step();
+    }
+    assert!(start.iter().all(|&(x, y)| l.was_here(x, y)));
+    assert!(!l.was_here(29, 0));
+    l.clear();
+    assert!(!l.was_here(start[0].0, start[0].1));
+}
+
+#[test]
+fn the_chart_scales_wraps_and_never_hides_a_survivor() {
+    let mut p = Pulse::new(10);
+    p.restart(100);
+    assert_eq!(p.column(0, 20), Some(16));
+    assert_eq!(p.column(1, 20), None);
+    assert!(!p.set(1, 1));
+    assert_eq!(p.column(1, 20), Some(1), "one cell still shows");
+    assert!(p.set(2, 1000), "a new scale");
+    assert_eq!(p.column(2, 20), Some(16));
+    p.set(12, 0);
+    assert_eq!(p.column(2, 20), Some(0), "written over");
+    assert_eq!(p.column(10, 20), None);
+}
+
+#[test]
+fn a_drawing_survives_as_text_and_rubbish_is_refused() {
+    let mut l = Life::with_size(42, 52, Edge::Wrap);
+    l.randomise(&mut SimRng::new(8), 40);
+    let (w, h, live) = from_rle(&to_rle(&l)).unwrap();
+    assert_eq!((w, h), (42, 52));
+    let mut want = cells(&l);
+    want.sort();
+    let mut live = live;
+    live.sort();
+    assert_eq!(live, want);
+    // The usual glider, as other programs write it.
+    let g = from_rle("x = 3, y = 3, rule = B3/S23\nbo$2bo$3o!").unwrap();
+    assert_eq!(g, (3, 3, vec![(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)]));
+    let good = to_rle(&l);
+    for n in 0..good.len() {
+        assert!(from_rle(&good[..n]).is_none(), "cut short at {n}");
+    }
+    for bad in ["", "x = 3", "x = 3, y = 3\n4o!", "x = 999, y = 3\n!", "x = 3, y = 3\n99999999999999999999o!", "x = 3, y = 3\n?!"] {
+        assert!(from_rle(bad).is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn many_generations_at_once_equal_one_at_a_time_and_stop_at_the_end() {
+    let mut a = Life::new(Edge::Wrap);
+    a.randomise(&mut SimRng::new(12), 25);
+    let mut b = Life::new(Edge::Wrap);
+    b.restore(&a.snapshot());
+    let before = cells(&a);
+    let mut noted = Vec::new();
+    a.advance(7, |g, p| noted.push((g, p)));
+    (0..7).for_each(|_| b.step());
+    assert_eq!((cells(&a), a.generation()), (cells(&b), 7));
+    assert_eq!((noted.len(), noted[6]), (7, (7, a.population())));
+    let after = cells(&a);
+    let moved = a.changed().count();
+    assert_eq!(moved, before.iter().filter(|c| !after.contains(c)).count() + after.iter().filter(|c| !before.contains(c)).count());
+    let mut l = Life::new(Edge::Dead);
+    l.load_pattern(pat("Diehard"));
+    l.advance(500, |_, _| ());
+    assert_eq!((l.generation(), l.population()), (130, 0));
+}
+
+#[test]
+fn numbers_are_drawn_left_to_right_inside_their_box() {
+    let one = number(1, (10, 20), 2);
+    assert!(one.iter().all(|r| r.0 >= 10 && r.2 < 20 && r.1 >= 20 && r.3 < 34));
+    let many = number(1204, (0, 0), 1);
+    assert_eq!(many.iter().map(|r| r.2).max(), Some(3 * 6 + 4));
+    assert_eq!(star((0, 0), 1).iter().map(|r| r.3).max(), Some(10));
+}
+
+#[test]
+fn records_from_the_first_version_still_open() {
+    let b: Best = serde_json::from_str(r#"{"version":1,"random":812,"drawing":40,"cells":7}"#).unwrap();
+    assert_eq!((b.random, b.drawing, b.cells), (812, 40, 7));
 }

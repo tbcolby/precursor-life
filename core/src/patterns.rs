@@ -10,6 +10,11 @@ pub struct Pattern {
     pub cells: &'static [u8],
 }
 
+impl Pattern {
+    /// Small, and staying small: it looks best on the board with big cells.
+    pub fn small(&self) -> bool { !matches!(self.name, "Gosper Gun" | "Acorn" | "R-pentomino" | "Diehard") }
+}
+
 pub static PATTERNS: &[Pattern] = &[
     Pattern {
         name: "Gosper Gun",
