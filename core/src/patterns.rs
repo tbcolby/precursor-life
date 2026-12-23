@@ -3,18 +3,34 @@
 /// A stampable pattern.
 pub struct Pattern {
     pub name: &'static str,
+    /// What to watch for, one short line.
+    pub about: &'static str,
     pub width: usize,
     pub height: usize,
     pub cells: &'static [u8],
 }
 
 pub static PATTERNS: &[Pattern] = &[
-    Pattern { name: "Glider", width: 3, height: 3, cells: &[0, 1, 0, 0, 0, 1, 1, 1, 1] },
-    Pattern { name: "Blinker", width: 3, height: 1, cells: &[1, 1, 1] },
-    Pattern { name: "Toad", width: 4, height: 2, cells: &[0, 1, 1, 1, 1, 1, 1, 0] },
-    Pattern { name: "Beacon", width: 4, height: 4, cells: &[1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1] },
+    Pattern {
+        name: "Gosper Gun",
+        about: "fires a glider every 30",
+        width: 36,
+        height: 9,
+        cells: &[
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, //
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, //
+            1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
+            1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    },
     Pattern {
         name: "Pulsar",
+        about: "beats every three generations",
         width: 13,
         height: 13,
         cells: &[
@@ -33,34 +49,24 @@ pub static PATTERNS: &[Pattern] = &[
             0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0,
         ],
     },
-    Pattern { name: "LWSS", width: 5, height: 4, cells: &[0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0] },
-    Pattern { name: "R-pentomino", width: 3, height: 3, cells: &[0, 1, 1, 1, 1, 0, 0, 1, 0] },
-    Pattern {
-        name: "Diehard",
-        width: 8,
-        height: 3,
-        cells: &[0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1],
-    },
     Pattern {
         name: "Acorn",
+        about: "seven cells, a whole garden",
         width: 7,
         height: 3,
         cells: &[0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1],
     },
+    Pattern { name: "R-pentomino", about: "five cells, a long explosion", width: 3, height: 3, cells: &[0, 1, 1, 1, 1, 0, 0, 1, 0] },
     Pattern {
-        name: "Gosper Gun",
-        width: 36,
-        height: 9,
-        cells: &[
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, //
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, //
-            1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-            1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        ],
+        name: "Diehard",
+        about: "gone after 130 generations",
+        width: 8,
+        height: 3,
+        cells: &[0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1],
     },
+    Pattern { name: "Glider", about: "five cells that walk away", width: 3, height: 3, cells: &[0, 1, 0, 0, 0, 1, 1, 1, 1] },
+    Pattern { name: "Spaceship", about: "flies sideways", width: 5, height: 4, cells: &[0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0] },
+    Pattern { name: "Blinker", about: "three cells that flip", width: 3, height: 1, cells: &[1, 1, 1] },
+    Pattern { name: "Toad", about: "two rows that breathe", width: 4, height: 2, cells: &[0, 1, 1, 1, 1, 1, 1, 0] },
+    Pattern { name: "Beacon", about: "two blocks that wink", width: 4, height: 4, cells: &[1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1] },
 ];

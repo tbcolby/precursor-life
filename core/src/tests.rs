@@ -168,8 +168,8 @@ fn known_pattern_behaviour() {
         l.step();
     }
     assert_eq!(cells(&l), start);
-    // LWSS: period 4, moves two cells sideways.
-    let mut l = big("LWSS", Edge::Dead);
+    // Spaceship: period 4, moves two cells sideways.
+    let mut l = big("Spaceship", Edge::Dead);
     let start = cells(&l);
     for _ in 0..4 {
         l.step();
@@ -181,7 +181,7 @@ fn known_pattern_behaviour() {
     moved_sorted.sort();
     let mut got = cells(&l);
     got.sort();
-    assert!(got == moved_sorted || got == shifted_left, "LWSS did not translate by 2");
+    assert!(got == moved_sorted || got == shifted_left, "Spaceship did not translate by 2");
     assert_eq!(l.population(), 9);
     // Diehard vanishes at generation 130 (infinite plane; here the edge is dead and nothing reaches it).
     let mut l = big("Diehard", Edge::Dead);
@@ -274,5 +274,135 @@ fn stamp_clips_at_the_edge_and_row_runs_report_cells() {
 #[test]
 fn edge_toggle() {
     assert_eq!(Edge::Wrap.toggle(), Edge::Dead);
-    assert_eq!(Edge::Dead.toggle().label(), "wrap");
+    assert_eq!(Edge::Dead.toggle().label(), "edges wrap");
+}
+
+// ---- outcomes, snowflake, drawings, records ---------------------------------
+
+fn run_until_outcome(l: &mut Life, limit: u32) -> Outcome {
+    for _ in 0..limit {
+        l.step();
+        if let Some(o) = l.outcome() {
+            return o;
+        }
+    }
+    panic!("no outcome after {limit} generations");
+}
+
+#[test]
+fn outcomes_name_the_generation_and_the_period() {
+    let start = |name: &str| {
+        let mut l = Life::with_size(60, 60, Edge::Dead);
+        l.load_pattern(pat(name));
+        l
+    };
+    assert_eq!(run_until_outcome(&mut start("Blinker"), 5), Outcome::Settled { at: 0, period: 2 });
+    assert_eq!(run_until_outcome(&mut start("Pulsar"), 5), Outcome::Settled { at: 0, period: 3 });
+    // Diehard is famous for vanishing after exactly 130 generations.
+    assert_eq!(run_until_outcome(&mut start("Diehard"), 140), Outcome::Died { at: 130 });
+    // A block: still from the start.
+    let mut l = from(8, 8, Edge::Dead, &[(2, 2), (3, 2), (2, 3), (3, 3)]);
+    assert_eq!(run_until_outcome(&mut l, 2), Outcome::Settled { at: 0, period: 1 });
+    // One cell dies at once.
+    let mut l = from(8, 8, Edge::Dead, &[(2, 2)]);
+    assert_eq!(run_until_outcome(&mut l, 2), Outcome::Died { at: 1 });
+}
+
+#[test]
+fn outcome_stays_put_and_an_edit_or_edge_change_forgets_it() {
+    let mut l = from(9, 9, Edge::Dead, &[(3, 4), (4, 4), (5, 4)]);
+    let o = run_until_outcome(&mut l, 5);
+    for _ in 0..200 {
+        l.step();
+    }
+    assert_eq!(l.outcome(), Some(o));
+    l.set_edge(Edge::Wrap);
+    assert_eq!(l.outcome(), None);
+    run_until_outcome(&mut l, 5);
+    l.toggle(0, 0);
+    assert_eq!(l.outcome(), None);
+}
+
+#[test]
+fn a_travelling_glider_is_not_called_settled() {
+    let mut l = Life::new(Edge::Wrap);
+    l.load_pattern(pat("Glider"));
+    for _ in 0..500 {
+        l.step();
+        assert_eq!(l.outcome(), None);
+    }
+}
+
+#[test]
+fn outcome_agrees_with_a_full_comparison_on_random_boards() {
+    for seed in 1..6 {
+        let mut l = Life::with_size(20, 20, Edge::Wrap);
+        l.randomise(&mut SimRng::new(seed), 30);
+        let mut past = vec![l.snapshot()];
+        for g in 1..3000u32 {
+            l.step();
+            let now = l.snapshot();
+            let seen = past.iter().rev().take(Watch::MEMORY).position(|p| *p == now);
+            let want = match seen {
+                _ if l.population() == 0 => Some(Outcome::Died { at: g }),
+                Some(back) => Some(Outcome::Settled { at: g - back as u32 - 1, period: back as u32 + 1 }),
+                None => None,
+            };
+            assert_eq!(l.outcome(), want, "seed {seed} generation {g}");
+            if want.is_some() {
+                break;
+            }
+            past.push(now);
+        }
+    }
+}
+
+#[test]
+fn snowflake_starts_and_stays_symmetric() {
+    let mut l = Life::new(Edge::Wrap);
+    l.snowflake(&mut SimRng::new(5), FLAKE_SIZE, FLAKE_DENSITY);
+    assert!(l.population() > 100);
+    let (w, h) = (l.width(), l.height());
+    for g in 0..60 {
+        for (x, y) in cells(&l) {
+            assert!(l.get(w - 1 - x, y) && l.get(x, h - 1 - y), "generation {g}");
+        }
+        l.step();
+    }
+    l.snowflake(&mut Broken, FLAKE_SIZE, FLAKE_DENSITY);
+    assert_eq!(l.population(), 0);
+}
+
+// Regression: R ("start over") after drawing wiped the drawing, because only
+// the empty board it was drawn on was remembered.
+#[test]
+fn a_drawing_comes_back_from_its_snapshot() {
+    let mut l = Life::with_size(12, 12, Edge::Wrap);
+    for (x, y) in [(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)] {
+        l.toggle(x, y);
+    }
+    let (drawn, before) = (l.snapshot(), cells(&l));
+    for _ in 0..7 {
+        l.step();
+    }
+    assert_ne!(cells(&l), before);
+    l.restore(&drawn);
+    assert_eq!((cells(&l), l.generation(), l.population()), (before, 0, 5));
+    l.restore(&[1]); // too short: the rest stays empty
+    assert_eq!(l.population(), 1);
+}
+
+#[test]
+fn records_only_improve_and_the_challenge_has_a_cell_limit() {
+    let mut b = Best::default();
+    assert!(b.random_ended(Outcome::Settled { at: 300, period: 2 }));
+    assert!(!b.random_ended(Outcome::Died { at: 300 }));
+    assert_eq!(b.random, 300);
+    assert!(!b.drawing_ended(CHALLENGE_CELLS + 1, Outcome::Died { at: 900 }), "too many cells");
+    assert!(!b.drawing_ended(4, Outcome::Settled { at: 0, period: 1 }), "a block goes nowhere");
+    assert!(b.drawing_ended(7, Outcome::Died { at: 50 }));
+    assert!(b.drawing_ended(5, Outcome::Died { at: 50 }), "same length, fewer cells");
+    assert!(!b.drawing_ended(6, Outcome::Died { at: 50 }));
+    let back: Best = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+    assert_eq!(back, b);
 }

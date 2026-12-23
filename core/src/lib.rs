@@ -5,18 +5,26 @@
 //! The rule is fixed at B3/S23 (a dead cell with exactly 3 live neighbours is
 //! born; a live cell with 2 or 3 survives). The edge is explicit: [`Edge::Wrap`]
 //! is a torus, [`Edge::Dead`] treats everything outside the grid as dead
-//! (so a Gosper gun's gliders leave instead of shooting the gun).
+//! (so a Gosper gun's gliders leave instead of shooting the gun). [`Outcome`]
+//! says when a run has died out or started to repeat.
 
 use precursor_appkit_core::entropy::{below, Entropy};
 
+mod best;
 mod patterns;
+mod watch;
+pub use best::{Best, CHALLENGE_CELLS};
 pub use patterns::{Pattern, PATTERNS};
+pub use watch::{Outcome, Watch};
 
 /// Default grid: 4x4-pixel cells, 336 x 416 px.
 pub const GRID_W: usize = 84;
 pub const GRID_H: usize = 104;
 /// Random fill density in percent.
 pub const RANDOM_DENSITY: u32 = 25;
+/// Snowflake start: width of the square it fills, and its fill density in percent.
+pub const FLAKE_SIZE: usize = 44;
+pub const FLAKE_DENSITY: u32 = 32;
 
 /// What lies beyond the grid edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,8 +45,8 @@ impl Edge {
 
     pub fn label(self) -> &'static str {
         match self {
-            Edge::Wrap => "wrap",
-            Edge::Dead => "dead edge",
+            Edge::Wrap => "edges wrap",
+            Edge::Dead => "dead edges",
         }
     }
 }
@@ -57,6 +65,7 @@ pub struct Life {
     population: u32,
     /// Indices that changed state in the most recent [`step`](Life::step).
     changed: Vec<u32>,
+    watch: Watch,
 }
 
 impl Life {
@@ -73,6 +82,7 @@ impl Life {
             generation: 0,
             population: 0,
             changed: Vec::new(),
+            watch: Watch::default(),
         }
     }
 
@@ -81,7 +91,13 @@ impl Life {
     pub fn generation(&self) -> u32 { self.generation }
     pub fn population(&self) -> u32 { self.population }
     pub fn edge(&self) -> Edge { self.edge }
-    pub fn set_edge(&mut self, edge: Edge) { self.edge = edge; }
+    pub fn set_edge(&mut self, edge: Edge) {
+        self.edge = edge;
+        self.watch.forget();
+    }
+
+    /// How this run ended, once it has died out or started to repeat.
+    pub fn outcome(&self) -> Option<Outcome> { self.watch.outcome() }
 
     /// Cells whose state changed in the last step, as `(x, y, now_alive)`.
     pub fn changed(&self) -> impl Iterator<Item = (usize, usize, bool)> + '_ {
@@ -118,9 +134,11 @@ impl Life {
             match (self.cells[i] == 1, alive) {
                 (false, true) => self.population += 1,
                 (true, false) => self.population -= 1,
-                _ => {}
+                _ => return,
             }
             self.cells[i] = alive as u8;
+            self.watch.flip(i);
+            self.watch.forget();
         }
     }
 
@@ -131,6 +149,20 @@ impl Life {
         self.generation = 0;
         self.population = 0;
         self.changed.clear();
+        self.watch.clear();
+    }
+
+    /// A copy of the cells, for [`restore`](Life::restore).
+    pub fn snapshot(&self) -> Vec<u8> { self.cells.clone() }
+
+    /// Put a [`snapshot`](Life::snapshot) back as generation 0.
+    pub fn restore(&mut self, cells: &[u8]) {
+        self.clear();
+        for (i, &c) in cells.iter().enumerate().take(self.w * self.h) {
+            if c == 1 {
+                self.set(i % self.w, i / self.w, true);
+            }
+        }
     }
 
     /// Live neighbours of `(x, y)` under the current edge rule.
@@ -172,6 +204,7 @@ impl Life {
     /// Advance one generation.
     pub fn step(&mut self) {
         self.changed.clear();
+        self.watch.before_step();
         let mut pop = 0;
         for y in 0..self.h {
             for x in 0..self.w {
@@ -182,12 +215,14 @@ impl Life {
                 pop += lives as u32;
                 if lives != alive {
                     self.changed.push(i as u32);
+                    self.watch.flip(i);
                 }
             }
         }
         core::mem::swap(&mut self.cells, &mut self.next);
         self.population = pop;
         self.generation += 1;
+        self.watch.after_step(self.generation, pop);
     }
 
     /// Stamp `pattern` centred on `(cx, cy)`; cells off the grid are
@@ -210,9 +245,32 @@ impl Life {
         self.clear();
         for i in 0..self.cells.len() {
             // SimRng never fails; with a failing source the grid stays empty.
-            let alive = below(rng, 100).map(|v| v < density).unwrap_or(false);
-            self.cells[i] = alive as u8;
-            self.population += alive as u32;
+            if below(rng, 100).map(|v| v < density).unwrap_or(false) {
+                self.set(i % self.w, i / self.w, true);
+            }
+        }
+    }
+
+    /// Replace the grid with a random square in the middle, `size` cells
+    /// wide, mirrored left-right, top-bottom and across the diagonals. The
+    /// rule treats all directions alike, so it unfolds like a snowflake.
+    pub fn snowflake<E: Entropy>(&mut self, rng: &mut E, size: usize, density: u32) {
+        self.clear();
+        let half = (size / 2).min(self.w / 2).min(self.h / 2);
+        let (cx, cy) = (self.w / 2, self.h / 2);
+        for a in 0..half {
+            for b in a..half {
+                if !below(rng, 100).map(|v| v < density).unwrap_or(false) {
+                    continue;
+                }
+                for (dx, dy) in [(a, b), (b, a)] {
+                    for x in [cx + dx, cx - 1 - dx] {
+                        for y in [cy + dy, cy - 1 - dy] {
+                            self.set(x, y, true);
+                        }
+                    }
+                }
+            }
         }
     }
 
