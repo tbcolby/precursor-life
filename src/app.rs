@@ -579,15 +579,18 @@ impl App {
         self.draw_chart();
         self.draw_counters();
         let news = match self.life.outcome() {
-            Some(o) if self.record => format!("     A new record! {}", o.text()),
+            Some(o) if self.record => format!("A new record! {}", o.text()),
             Some(o) => o.text(),
             None if self.life.population() == 0 => "Nobody here. Press e to draw.".into(),
             None => format!("{}: {}", self.start.name(), self.start.about()),
         };
-        let y = top + 23;
-        let h = self.screen.text(y, GlyphStyle::Regular, &news);
-        if self.record && self.life.outcome().is_some() {
-            self.rects(star((MARGIN as i32 + 1, y as i32 + 1), 1));
+        let starred = self.record && self.life.outcome().is_some();
+        // A star in front, for a record.
+        let x = if starred { MARGIN + 17 } else { MARGIN };
+        let (y, h) = (top + 23, self.screen.line_height(GlyphStyle::Regular));
+        self.screen.text_in(Point::new(x, y), Point::new(self.screen.size().x - MARGIN, y + h), GlyphStyle::Regular, &news);
+        if starred {
+            self.rects(star((MARGIN as i32 + 1, y as i32 + 2), 1));
         }
         let (ms, n) = SPEEDS[self.speed];
         let keys = if self.paused {

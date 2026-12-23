@@ -30,12 +30,18 @@ impl Pulse {
         let v = population.min(u16::MAX as u32) as u16;
         self.past[generation as usize % n] = v;
         self.len = self.len.max((generation as usize + 1).min(n));
-        let grew = v > self.top;
-        if grew {
-            // With headroom, so that it doesn't change every generation.
-            self.top = v.saturating_add(v / 4).max(8);
+        // At the start of every round the scale fits what the chart shows, so a
+        // crowd at the beginning doesn't flatten the rest for ever.
+        let round = generation as usize % n == 0 && self.len == n;
+        if v <= self.top && !round {
+            return false;
         }
-        grew
+        let most = if round { self.past.iter().copied().max().unwrap_or(v) } else { v };
+        // With headroom, so that it doesn't change every generation.
+        let top = most.saturating_add(most / 4).max(8);
+        let changed = top != self.top;
+        self.top = top;
+        changed
     }
 
     /// Height of column `x` out of `full`, or `None` if nothing is there yet.
