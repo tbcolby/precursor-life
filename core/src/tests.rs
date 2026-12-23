@@ -527,10 +527,8 @@ fn the_chart_scales_wraps_and_never_hides_a_survivor() {
     assert_eq!(p.column(2, 20), Some(0), "written over");
     assert_eq!(p.column(10, 20), None);
     // A new round fits the scale to what is left of the crowd.
-    (13..30).for_each(|g| {
-        p.set(g, 40);
-    });
-    assert!(p.set(30, 40));
+    let changes: Vec<u32> = (13..=30).filter(|&g| p.set(g, 40)).collect();
+    assert_eq!(changes, vec![20]);
     assert_eq!(p.column(0, 20), Some(16));
 }
 
