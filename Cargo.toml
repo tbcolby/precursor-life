@@ -1,6 +1,6 @@
 [package]
 name = "life"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "Conway's Game of Life for Precursor, without edges"
 license = "Apache-2.0"
@@ -16,6 +16,7 @@ xous-names = { package = "xous-api-names", version = "0.9.72" }
 llio = { path = "../../services/llio" }
 ticktimer-server = { package = "xous-api-ticktimer", version = "0.9.71" }
 net = { path = "../../services/net" }
+codec = { path = "../../services/codec" }
 gam = { path = "../../services/gam" }
 precursor-appkit = { path = "../../libs/precursor-appkit" }
 life-core = { path = "core" }

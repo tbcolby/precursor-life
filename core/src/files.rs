@@ -225,7 +225,7 @@ fn macrocell(text: &str) -> Result<Found, String> {
 }
 
 /// The universe in a macrocell file that [`read`] found in order.
-pub fn tree(text: &str) -> Option<Hash> { Hash::from_tree(crate::universe::NODES, squares(text).flatten()).ok()? }
+pub fn tree(text: &str, room: usize) -> Option<Hash> { Hash::from_tree(room, squares(text).flatten()).ok()? }
 
 /// Its rule.
 pub fn rule_of(text: &str) -> Rule { text.lines().find_map(|l| Rule::read(l.strip_prefix("#R")?).ok()).unwrap_or(LIFE) }

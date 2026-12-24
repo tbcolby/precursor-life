@@ -137,7 +137,7 @@ pub const COPY: i64 = -(1 << (APART + SQUARE - 1)) + (1 << (APART - 1));
 
 /// 5,242,880 R-pentominoes. The quadtree keeps every different square once, so this
 /// takes no more memory than a few of them.
-pub fn giant() -> Option<Hash> { giant_of(APART, SQUARE, crate::universe::NODES).ok()? }
+pub fn giant(room: usize) -> Option<Hash> { giant_of(APART, SQUARE, room).ok()? }
 
 /// The same with other measures, for tests.
 pub fn giant_of(apart: u8, square: u8, room: usize) -> Result<Option<Hash>, Stop> {
@@ -154,6 +154,8 @@ pub fn giant_of(apart: u8, square: u8, room: usize) -> Result<Option<Hash>, Stop
         quarter = 0;
         debug_assert!(level > apart);
     }
+    // Most of them are gone again, and their memory is needed.
+    lines.shrink_to_fit();
     let mut level = lines.last().map_or(apart, |l| l.0);
     let mut add = |lines: &mut Vec<_>, kids: fn(u32) -> [u32; 4]| {
         let last = lines.len() as u32;

@@ -1,5 +1,15 @@
 # Changes
 
+## 0.7.0: Sound
+
+- **The pulse of a universe as music.** Press `P`. A line goes over the sky from left to right, and what lives under it sounds: small bells, high above and low below. Under them beats a heart, and the more cells are alive, the higher its tone. A mark on the line shows each tone as it sounds. Glider guns keep a rhythm, spirals roll, and a soup slowly comes to rest.
+- **Never louder than you like**: ↑ ↓ choose one of eight volumes, and no sample ever goes past it, however much is alive. **Never faster**: ← → choose the tempo of the line, from one and a half steps a second to six. The speed of the universe doesn't change it.
+- It is off when Life opens, always. Volume and tempo stay as you left them. It rings out when the universe stands still, and it is silent while you draw, use the microscope or have the page for files open.
+- Sound needs memory of its own. What is alive goes first: a pattern that needs all the memory switches the sound off, and says so.
+- Everything from 0.1 to 0.6 opens.
+- Memory: under 300 KB with sound too, 294 at the worst moment that was tried (counted by a test on a Mac, with the 96 KB for the thread that plays; in the emulator that thread used 84).
+- Speed, in an emulator of the device at one instruction a cycle (the real one will be slower): seven to fifteen new pictures a second with sound, and two to five in the crowded worlds. The sound itself never had a gap, not even there. The engines are the ones of 0.6.
+
 ## 0.6.0: Rules of your own
 
 - **Other rules, other worlds.** Press `U`: 21 rules, each alive below the list as you go through it. A shape that copies itself, spirals, mazes, diamonds, a sky that boils over. Enter runs one, and everything works as before: time back and forward, leaps, zoom, drawing, your shelf.

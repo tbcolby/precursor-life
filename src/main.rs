@@ -8,6 +8,7 @@
 
 mod app;
 mod door;
+mod sound;
 
 use num_traits::{FromPrimitive, ToPrimitive};
 use precursor_appkit::{app as kit, keys, pump, rng};

@@ -13,6 +13,7 @@ use precursor_appkit::screen::Screen;
 use precursor_appkit::store::Store;
 
 use crate::door::{Door, Network};
+use crate::sound::Sound;
 
 pub use life_core::desk::Action;
 
@@ -56,6 +57,8 @@ pub struct App {
     network: Network,
     /// Open only while its page is on the screen.
     door: Option<Door>,
+    /// Whoever has another loudspeaker takes the samples from its player.
+    pub sound: Sound,
     clock: ticktimer_server::Ticktimer,
     /// Milliseconds the last picture took to make.
     spent: usize,
@@ -75,6 +78,7 @@ impl App {
             trng,
             network: Network::default(),
             door: None,
+            sound: Sound::default(),
             spent: 0,
         }
     }
@@ -94,6 +98,8 @@ impl App {
     pub fn on_key(&mut self, key: Key) -> Action {
         self.desk.clock(self.clock.elapsed_ms());
         let action = self.desk.on_key(key);
+        // What takes memory goes first.
+        self.see_to_the_sound();
         self.see_to_the_door();
         action
     }
@@ -135,12 +141,15 @@ impl App {
         }
     }
 
+    fn see_to_the_sound(&mut self) -> bool { self.sound.see_to(&mut self.desk, self.clock.elapsed_ms()) }
+
     /// One picture.
     pub fn on_tick(&mut self) {
         let began = self.clock.elapsed_ms();
         self.desk.clock(began);
         let news = self.see_to_the_door();
-        if self.desk.tick() || news || self.glass.late() {
+        let moved = self.desk.tick();
+        if self.see_to_the_sound() | moved || news || self.glass.late() {
             self.draw();
         }
         // In steps of ten, so that the pump isn't told something new all the time.
@@ -160,6 +169,7 @@ impl App {
         self.desk.on_background();
         // It opens again, with another word, when this comes back.
         (self.door, self.desk.door) = (None, None);
+        self.sound.stop();
     }
 
     /// Something else has been on the screen: paint everything next time.

@@ -227,8 +227,9 @@ pub struct Style {
     pub grid: bool,
 }
 
-/// Draw the universe into the top `h` rows of a picture.
-pub fn draw(p: &mut Picture, u: &Universe, view: &View, h: i32, style: Style, trail: &mut Trail) {
+/// Draw the universe into the top `h` rows of a picture. Returns what is seen, with a
+/// dot for each cell or for many.
+pub fn draw(p: &mut Picture, u: &Universe, view: &View, h: i32, style: Style, trail: &mut Trail) -> Picture {
     let w = p.size().0;
     let m = map(u, view, w, h);
     let d = view.dots();
@@ -323,6 +324,7 @@ pub fn draw(p: &mut Picture, u: &Universe, view: &View, h: i32, style: Style, tr
         };
         frame_in(p, a, h, across, down, ink);
     }
+    m
 }
 
 /// Sixteen bits, each with a gap after it.

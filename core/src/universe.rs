@@ -19,12 +19,23 @@ use crate::watch::{Outcome, Watch};
 /// Tiles of the field and nodes of the quadtree: 117 and 134 KB, never both at once.
 pub const TILES: usize = 400;
 pub const NODES: usize = 9_000;
+/// How much memory it may take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    pub tiles: usize,
+    pub nodes: usize,
+    /// Bytes for the past.
+    pub past: usize,
+}
+
+pub const WIDE_ROOM: Room = Room { tiles: TILES, nodes: NODES, past: 36 * 1024 };
+/// While something else needs memory too: 50 to 70 KB less.
+pub const SNUG_ROOM: Room = Room { tiles: 160, nodes: 3200, past: 8 * 1024 };
+
 /// Nodes while it rests: 42 KB.
 const RESTING: usize = 3_000;
 /// Blocks that are handed from one to the other at most.
 const BLOCKS: usize = crate::rle::MOST;
-/// The past may take this much memory.
-const PAST_BYTES: usize = 36 * 1024;
 /// Generations from one snapshot to the next while going step by step.
 const MARK_EVERY: u64 = 64;
 /// What the field needs for a tile and for a generation, in the units the quadtree
@@ -102,7 +113,7 @@ pub enum Gait {
 }
 
 /// How to make generation 0 again when it is too big to keep.
-pub type Make = Rc<dyn Fn() -> Option<Hash>>;
+pub type Make = Rc<dyn Fn(usize) -> Option<Hash>>;
 
 pub struct Universe {
     space: Option<Space>,
@@ -123,6 +134,7 @@ pub struct Universe {
     wide: bool,
     /// See [`SHORT`]. Tests make it small to see both engines at work.
     pub short: u64,
+    room: Room,
     /// Counted when it was last asked, for the quadtree.
     counted: Option<(u64, u64)>,
 }
@@ -143,6 +155,7 @@ impl Universe {
             tuner: Tuner::default(),
             engine: Engine::Field,
             short: SHORT,
+            room: WIDE_ROOM,
             counted: None,
         }
     }
@@ -157,7 +170,7 @@ impl Universe {
     pub fn begin(&mut self, cells: Pack, walls: Option<Walls>) -> bool {
         let walls = if self.rule.kinds > 2 { Some(Grid::new(self.rule, walls.map_or(Edge::Torus, |w| w.edge)).walls()) } else { walls };
         // The old one goes first: there is no room for two.
-        *self = Self { walls, rule: self.rule, short: self.short, ..Self::new() };
+        *self = Self { walls, rule: self.rule, short: self.short, room: self.room, ..Self::new() };
         self.space = self.hold(&cells);
         let ok = self.space.is_some();
         if ok {
@@ -175,14 +188,14 @@ impl Universe {
     }
 
     fn made(&self, make: &Make) -> Option<Space> {
-        let mut h = make().filter(|_| self.rule.kinds == 2)?;
+        let mut h = make(self.room.nodes).filter(|_| self.rule.kinds == 2)?;
         h.set_rule(self.rule);
         Some(Space::Hash(h))
     }
 
     /// Generation 0 of something that only the quadtree can hold.
     pub fn begin_with(&mut self, make: Make) -> bool {
-        *self = Self { rule: self.rule, short: self.short, start: None, make: Some(make.clone()), ..Self::new() };
+        *self = Self { rule: self.rule, short: self.short, room: self.room, start: None, make: Some(make.clone()), ..Self::new() };
         self.space = self.made(&make);
         self.look();
         self.space.is_some()
@@ -192,7 +205,7 @@ impl Universe {
         if self.rule.kinds > 2 {
             return Some(Space::Grid(Grid::from_pack(p, self.rule, self.walls.map_or(Edge::Torus, |w| w.edge))));
         }
-        if let Ok(f) = Field::from_pack(p, TILES) {
+        if let Ok(f) = Field::from_pack(p, self.room.tiles) {
             return Some(self.field(f));
         }
         if self.walls.is_some() {
@@ -208,7 +221,7 @@ impl Universe {
     }
 
     fn tree_of(&self, p: &Pack) -> Option<Space> {
-        let mut h = Hash::from_pack(p, NODES).ok()?;
+        let mut h = Hash::from_pack(p, self.room.nodes).ok()?;
         h.set_rule(self.rule);
         Some(Space::Hash(h))
     }
@@ -321,6 +334,34 @@ impl Universe {
             _ => None,
         }
     }
+
+    /// Make do with less memory from now on, or take more. False if what is there needs
+    /// more than that: then nothing changes, except that the past may be gone.
+    pub fn have(&mut self, room: Room) -> bool {
+        let before = std::mem::replace(&mut self.room, room);
+        self.trim();
+        let ok = match &mut self.space {
+            Some(Space::Field(f)) => {
+                f.keep_to(room.tiles) || {
+                    // It has to move to a smaller one.
+                    let p = f.pack();
+                    self.space = None;
+                    let moved = Field::from_pack(&p, room.tiles);
+                    let ok = moved.is_ok();
+                    self.space = moved.or_else(|_| Field::from_pack(&p, before.tiles)).ok().map(|f| self.field(f));
+                    ok
+                }
+            }
+            Some(Space::Hash(h)) if room.nodes < before.nodes => h.shrink(room.nodes),
+            _ => true,
+        };
+        if !ok {
+            self.room = before;
+        }
+        ok
+    }
+
+    pub fn room(&self) -> Room { self.room }
 
     /// Give back the memory of the past. The way back then starts at generation 0.
     pub fn forget(&mut self) { self.past = Vec::new(); }
@@ -462,7 +503,7 @@ impl Universe {
                 };
                 // Give the memory back first.
                 drop(h);
-                match Field::from_pack(&p, TILES) {
+                match Field::from_pack(&p, self.room.tiles) {
                     Ok(f) => {
                         self.space = Some(self.field(f));
                         true
@@ -517,7 +558,7 @@ impl Universe {
             return Went::There;
         }
         if let Some(Space::Hash(h)) = &mut self.space {
-            h.grow(NODES);
+            h.grow(self.room.nodes);
         }
         // Been there: a snapshot saves the way.
         if let Some(i) = self.past.iter().rposition(|p| p.0 > self.age && p.0 <= to) {
@@ -717,18 +758,22 @@ impl Universe {
         if self.past.iter().any(|p| p.0 == self.age) {
             return;
         }
-        const MOST: usize = PAST_BYTES / 4 / core::mem::size_of::<Block>();
+        let most = self.room.past / 4 / core::mem::size_of::<Block>();
         let p = match &self.space {
-            Some(Space::Field(f)) => f.pack_within(MOST),
-            Some(Space::Hash(h)) => h.pack(MOST),
-            Some(Space::Grid(g)) => Some(g.pack()).filter(|p| p.blocks().len() <= MOST),
+            Some(Space::Field(f)) => f.pack_within(most),
+            Some(Space::Hash(h)) => h.pack(most),
+            Some(Space::Grid(g)) => Some(g.pack()).filter(|p| p.blocks().len() <= most),
             None => None,
         };
         let Some(p) = p else { return };
         let i = self.past.partition_point(|q| q.0 < self.age);
         self.past.insert(i, (self.age, p));
-        // Too much: forget where they are closest together, for how long ago it was.
-        while self.past.iter().map(|p| p.1.bytes()).sum::<usize>() > PAST_BYTES {
+        self.trim();
+    }
+
+    /// Too much past: forget where the snapshots are closest together, for how long ago it was.
+    fn trim(&mut self) {
+        while self.past.iter().map(|p| p.1.bytes()).sum::<usize>() > self.room.past {
             let last = self.past.last().map_or(0, |p| p.0);
             let worth = |i: usize| {
                 let before = if i == 0 { 0 } else { self.past[i - 1].0 };

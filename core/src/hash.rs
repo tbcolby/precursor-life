@@ -94,11 +94,14 @@ pub struct Hash {
 
 type Step<T> = Result<T, Stop>;
 
-fn row(k: &[u16; 4]) -> usize {
+/// Rows of the table. Half as many are enough for few nodes.
+fn rows(room: usize) -> usize { if room > HEADS { HEADS } else { HEADS / 2 } }
+
+fn row(k: &[u16; 4], rows: usize) -> usize {
     let a = (k[0] as u32 | (k[1] as u32) << 16).wrapping_mul(0x9E37_79B1);
     let b = (k[2] as u32 | (k[3] as u32) << 16).wrapping_mul(0x85EB_CA77);
     let h = a.rotate_left(13) ^ b;
-    (h ^ h >> 15) as usize % HEADS
+    (h ^ h >> 15) as usize & (rows - 1)
 }
 
 impl Hash {
@@ -110,7 +113,7 @@ impl Hash {
         }
         let mut h = Self {
             nodes,
-            heads: vec![NONE; HEADS],
+            heads: vec![NONE; rows(room)],
             free: 1,
             room: room - 1,
             empty: [NONE; TOP as usize + 1],
@@ -142,7 +145,7 @@ impl Hash {
     }
 
     /// Memory it holds.
-    pub fn bytes(&self) -> usize { self.nodes.len() * NODE_BYTES + HEADS * 2 }
+    pub fn bytes(&self) -> usize { self.nodes.len() * NODE_BYTES + self.heads.len() * 2 }
 
     pub fn nodes(&self) -> (usize, usize) { (self.nodes.len() - 1 - self.room, self.nodes.len() - 1) }
 
@@ -159,7 +162,7 @@ impl Hash {
     /// The node with these children, made if it isn't there.
     fn find(&mut self, kid: [u16; 4], level: u8) -> Step<u16> {
         self.worked += 1;
-        let r = row(&kid);
+        let r = row(&kid, self.heads.len());
         let mut i = self.heads[r];
         while i != NONE {
             let n = &self.nodes[i as usize];
@@ -219,7 +222,7 @@ impl Hash {
             for i in (1..self.nodes.len()).rev() {
                 let n = self.nodes[i];
                 if n.mark {
-                    let r = row(&n.kid);
+                    let r = row(&n.kid, self.heads.len());
                     self.nodes[i] = Node { next: self.heads[r], ..n };
                     self.heads[r] = i as u16;
                 } else {
@@ -272,12 +275,7 @@ impl Hash {
         self.empty.iter_mut().for_each(|e| *e = place(*e));
         self.nodes.truncate(keep.len() + 1);
         self.nodes.shrink_to_fit();
-        self.heads.fill(NONE);
-        for i in 1..self.nodes.len() {
-            let r = row(&self.nodes[i].kid);
-            self.nodes[i].next = self.heads[r];
-            self.heads[r] = i as u16;
-        }
+        self.link(rows(keep.len() + SPARE));
         (self.free, self.room) = (NONE, 0);
         self.grow(keep.len() + SPARE);
         true
@@ -289,6 +287,9 @@ impl Hash {
         if from >= room {
             return;
         }
+        if rows(room) > self.heads.len() {
+            self.link(rows(room));
+        }
         self.nodes.reserve_exact(room - from);
         self.nodes.resize(room, Node::default());
         for i in (from..room).rev() {
@@ -296,6 +297,20 @@ impl Hash {
             self.free = i as u16;
         }
         self.room += room - from;
+    }
+
+    /// The table anew, with so many rows.
+    fn link(&mut self, rows: usize) {
+        self.heads = Vec::new();
+        self.heads.resize(rows, NONE);
+        for i in 1..self.nodes.len() {
+            // The free ones are in a list of their own.
+            if self.nodes[i].level > 0 {
+                let r = row(&self.nodes[i].kid, rows);
+                self.nodes[i].next = self.heads[r];
+                self.heads[r] = i as u16;
+            }
+        }
     }
 
     // ---- time ---------------------------------------------------------------
@@ -576,16 +591,13 @@ impl Hash {
                     for (n, times) in &now {
                         let k = self.kids(*n);
                         let two = if across { [k[second as usize], k[2 + second as usize]] } else { [k[2 * second as usize], k[1 + 2 * second as usize]] };
+                        if v.len() + 2 > v.capacity() {
+                            // Mostly many are the same: see to that before taking more memory.
+                            once(&mut v);
+                        }
                         v.extend(two.into_iter().filter(|&n| n != e).map(|n| (n, *times)));
                     }
-                    v.sort_unstable_by_key(|n| n.0);
-                    v.dedup_by(|b, a| {
-                        let same = a.0 == b.0;
-                        if same {
-                            a.1 += b.1;
-                        }
-                        same
-                    });
+                    once(&mut v);
                     v
                 };
                 let near = pick(far);
@@ -658,11 +670,28 @@ impl Hash {
 
     /// All live cells, unless there are more than `most` blocks of them or they are too far away.
     pub fn pack(&self, most: usize) -> Option<Pack> {
-        let mut out = Vec::new();
         let l = self.level();
         let half = 1i64 << (l - 1);
+        // Counted first: a list that grows is there twice while it moves, and this comes
+        // just when there is no memory to spare.
+        let mut n = 0;
+        self.count(self.root, most, &mut n)?;
+        let mut out = Vec::with_capacity(n);
         self.blocks(self.root, l, -half, -half, most, &mut out)?;
         Some(Pack::from_blocks(out))
+    }
+
+    /// Blocks with something alive in them. `None` if there are more than `most`.
+    fn count(&self, i: u16, most: usize, n: &mut usize) -> Option<()> {
+        let l = self.node(i).level;
+        if i == self.empty[l as usize] {
+            return Some(());
+        }
+        if l == LEAF {
+            *n += 1;
+            return (*n <= most).then_some(());
+        }
+        self.kids(i).into_iter().try_for_each(|k| self.count(k, most, n))
     }
 
     fn blocks(&self, i: u16, l: u8, x: i64, y: i64, most: usize, out: &mut Vec<Block>) -> Option<()> {
@@ -909,6 +938,18 @@ fn quarters(bits: u64) -> [u16; 4] {
     let pick = |half: u32, by: u32| (0..4).fold(0u16, |all, r| all | ((half >> (8 * r + by) & 15) as u16) << (4 * r));
     let (up, down) = (bits as u32, (bits >> 32) as u32);
     [pick(up, 0), pick(up, 4), pick(down, 0), pick(down, 4)]
+}
+
+/// Each square once, with how many times it is there.
+fn once(v: &mut Vec<(u16, f32)>) {
+    v.sort_unstable_by_key(|n| n.0);
+    v.dedup_by(|b, a| {
+        let same = a.0 == b.0;
+        if same {
+            a.1 += b.1;
+        }
+        same
+    });
 }
 
 /// 16 by 16 cells, given as four leaves: the 8 by 8 in the middle after `gens`

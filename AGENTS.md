@@ -10,11 +10,14 @@ What the app does and how to use it is in [README.md](README.md), what changed w
 - The rule (`rule.rs`) belongs to `Desk` and is handed on by `again`. A `Pack` of a grid has its layers of bits stacked, `grid::LAYER` rows apart: use `grid::flat` for its bounds.
 - `census.rs` is the microscope. It cuts the board into things and watches each on a `Slide`; `known.rs` is made by the ignored test `the_table_is_written`: run it two or three times when the library or the census changes, for it depends on itself.
 
+- `sound.rs` makes a `Score` of the picture of cells that `view::draw` returns, and `Band` makes samples of it. `src/sound.rs` hands them to the codec from a thread that is there only while there is sound. The line on the screen is at the step that is heard, not the one that was worked out last.
+
 ## Rules that hold
 
 - **Nothing flashes.** Three changes of brightness and back in a second, over a fifth of the screen, is the limit, and a swap of a large part between light and dark happens once a second at most. There is no way around `glass.rs`.
-- **Memory: under 300 KB together**, screens, files and the door's thread included. `core/tests/memory.rs` counts every byte. While the door is open the universe rests in a small quadtree (`Universe::rest`).
+- **Memory: under 300 KB together**, screens, files and the door's thread included. `core/tests/memory.rs` counts every byte. While the door is open the universe rests in a small quadtree (`Universe::rest`), and while there is sound it has a `SNUG_ROOM` (`Universe::have`), because the speaker's thread takes 96 KB: the codec's library copies 16 KB by value more than once. If the room is too small the sound goes, never the universe.
 - **Nothing on the screen is believed.** Facts in `library.txt` are measured by a test, and what `worlds.txt` says by `tests/rules.rs`. A finder is named only if it is sure.
+- **Sound is off when the app opens**, never past `Settings::peak` and never faster than `Settings::pace`, whatever the universe does.
 - **Every save ever made opens.** One real shelf of each release is in `core/tests/saves/`; the ignored test `keep_the_saves_of_this_version` writes the next.
 - **A file from outside changes nothing** until it has been read to its end.
 - **One `NetManager`, for as long as the app runs** (`src/door.rs`). Dropping it cuts the connection that the standard library's sockets share.

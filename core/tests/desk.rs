@@ -8,6 +8,7 @@ use life_core::pack::Pack;
 use life_core::picture::{Ink, Picture};
 use life_core::rule::LIFE;
 use life_core::screens;
+use life_core::sound::Band;
 use life_core::universe::Universe;
 use precursor_appkit_core::keys::Key;
 use std::cell::RefCell;
@@ -121,6 +122,8 @@ fn keep_the_saves_of_this_version() {
     keys(&mut d, &format!("{}u{UP}\r6{}{DOWN}{DOWN}{DOWN}\r", BACK.to_string().repeat(9), BACK));
     d.go_to(40);
     keys(&mut d, "s\r");
+    // Louder and slower than usual.
+    keys(&mut d, &format!("p{UP}{LEFT}{LEFT}"));
     let to = format!("tests/saves/{}", env!("CARGO_PKG_VERSION"));
     std::fs::create_dir_all(&to).unwrap();
     m.all.borrow().iter().for_each(|(k, b)| std::fs::write(format!("{to}/{k}"), b).unwrap());
@@ -140,6 +143,7 @@ fn everything_kept_by_later_ones_opens() {
         (kept!("0.3.0", "best"), kept!("0.3.0", "drawing"), kept!("0.3.0", "looks"), kept!("0.3.0", "cells.txt")),
         (kept!("0.4.0", "best"), kept!("0.4.0", "drawing"), kept!("0.4.0", "looks"), kept!("0.4.0", "cells.txt")),
         (kept!("0.5.0", "best"), kept!("0.5.0", "drawing"), kept!("0.5.0", "looks"), kept!("0.5.0", "cells.txt")),
+        (kept!("0.7.0", "best"), kept!("0.7.0", "drawing"), kept!("0.7.0", "looks"), kept!("0.7.0", "cells.txt")),
         (kept!("0.6.0", "best"), kept!("0.6.0", "drawing"), kept!("0.6.0", "looks"), kept!("0.6.0", "cells.txt")),
     ] {
         let d = desk(&with(&[("best", best), ("drawing", drawing), ("looks", looks)]));
@@ -171,14 +175,30 @@ fn the_shelves_of_earlier_ones_open() {
 /// From 0.6 on things on the shelf have a rule, and there is one of your own.
 #[test]
 fn the_rules_of_earlier_ones_open() {
-    let files = [
-        ("mine", &include_bytes!("saves/0.6.0/mine")[..]),
-        ("mine-0", &include_bytes!("saves/0.6.0/mine-0")[..]),
-        ("mine-1", &include_bytes!("saves/0.6.0/mine-1")[..]),
-        ("mine-2", &include_bytes!("saves/0.6.0/mine-2")[..]),
-        ("rule", &include_bytes!("saves/0.6.0/rule")[..]),
-    ];
-    let mut d = desk(&with(&files));
+    macro_rules! files {
+        ($v:literal) => {
+            [
+                ("mine", &include_bytes!(concat!("saves/", $v, "/mine"))[..]),
+                ("mine-0", &include_bytes!(concat!("saves/", $v, "/mine-0"))[..]),
+                ("mine-1", &include_bytes!(concat!("saves/", $v, "/mine-1"))[..]),
+                ("mine-2", &include_bytes!(concat!("saves/", $v, "/mine-2"))[..]),
+                ("rule", &include_bytes!(concat!("saves/", $v, "/rule"))[..]),
+            ]
+        };
+    }
+    rules_open(&files!("0.6.0"));
+    rules_open(&files!("0.7.0"));
+}
+
+/// From 0.7 on there is how you like the sound.
+#[test]
+fn the_sound_of_earlier_ones_opens() {
+    let d = desk(&with(&[("sound", include_bytes!("saves/0.7.0/sound"))]));
+    assert_eq!((d.loud, d.sound.volume, d.sound.tempo), (false, 4, 2));
+}
+
+fn rules_open(files: &[(&str, &[u8])]) {
+    let mut d = desk(&with(files));
     assert_eq!(d.own.text(), "B236/S/4");
     keys(&mut d, "/yours");
     let of: Vec<_> = (0..3).map(|_| {
@@ -594,6 +614,170 @@ fn what_goes_out_comes_in() {
 
 // ---- random keys, and flashing ------------------------------------------------------------
 
+// ---- sound ---------------------------------------------------------------------------
+
+/// Time goes by as on a device, with the line of the band. Returns the largest sample,
+/// and when each step began.
+fn listen(d: &mut Desk<Mem>, band: &mut Band, now: &mut u64, ms: u64) -> (i32, Vec<u64>) {
+    let (mut loudest, mut steps, end) = (0, Vec::new(), *now + ms);
+    let mut g = Glass::new(screens::WIDE, 503);
+    while *now < end {
+        let gone = d.interval_ms() as u64;
+        *now += gone;
+        d.clock(*now);
+        d.tick();
+        band.hear(d.sounding(), d.score, d.sound);
+        let mut out = vec![0i16; gone as usize * 8];
+        band.render(&mut out);
+        loudest = out.iter().fold(loudest, |m, s| m.max((*s as i32).abs()));
+        let beat = band.heard(0);
+        if d.beat != beat {
+            d.beat = beat;
+            steps.push(*now);
+        }
+        g.show(*now, |p| screens::draw(d, p), |_, _| ());
+    }
+    (loudest, steps)
+}
+
+#[test]
+fn sound_is_off_until_you_want_it_and_never_more_than_you_like() {
+    let m = Mem::default();
+    let mut d = desk(&m);
+    let (mut band, mut now) = (Band::default(), 0);
+    five(&mut d);
+    assert_eq!(listen(&mut d, &mut band, &mut now, 3000).0, 0);
+    keys(&mut d, "p");
+    assert!(d.loud && d.page == Page::Sound);
+    // As loud and as fast as it goes, and more than that isn't there.
+    keys(&mut d, &format!("{UP}{RIGHT}").repeat(12));
+    assert_eq!((d.sound.volume, d.sound.tempo), (8, 6));
+    // Also with the universe at full speed.
+    keys(&mut d, "\r9");
+    for speed in ["1", "9"] {
+        keys(&mut d, speed);
+        let (most, steps) = listen(&mut d, &mut band, &mut now, 6000);
+        assert!(most > 1000 && most <= d.sound.peak(), "{most}");
+        for t in &steps {
+            assert!(steps.iter().filter(|s| *s >= t && **s < t + 1000).count() <= 7, "{steps:?}");
+        }
+        assert!(steps.len() >= 30, "{}", steps.len());
+    }
+    keys(&mut d, &format!("p{}\r", format!("{DOWN}{LEFT}").repeat(12)));
+    assert_eq!((d.sound.volume, d.sound.tempo), (1, 1));
+    listen(&mut d, &mut band, &mut now, 100);
+    let (most, steps) = listen(&mut d, &mut band, &mut now, 6000);
+    assert!(most > 100 && most <= d.sound.peak(), "{most}");
+    assert!((7..=10).contains(&steps.len()), "{}", steps.len());
+    // Stopped is silent, and so is off.
+    keys(&mut d, " ");
+    listen(&mut d, &mut band, &mut now, 4000);
+    assert_eq!(listen(&mut d, &mut band, &mut now, 1000).0, 0);
+    keys(&mut d, " p p\r");
+    keys(&mut d, "p \r");
+    assert!(!d.loud);
+    listen(&mut d, &mut band, &mut now, 4000);
+    assert_eq!(listen(&mut d, &mut band, &mut now, 1000).0, 0);
+    // The next time it is off again, and as soft and slow as it was left.
+    let mut d = desk(&m);
+    assert!(!d.loud && (d.sound.volume, d.sound.tempo) == (1, 1));
+    keys(&mut d, "p");
+    assert!(d.loud);
+}
+
+/// Ticks come faster for the line, but the universe keeps its pace, and is the same.
+#[test]
+fn a_universe_with_sound_is_the_same() {
+    for (speed, takes) in [("1", 20), ("4", 200), ("6", 400)] {
+        let mut ends = Vec::new();
+        for sound in [false, true] {
+            let mut d = desk(&Mem::default());
+            let (mut band, mut now) = (Band::default(), 0);
+            five(&mut d);
+            if sound {
+                keys(&mut d, "p\r");
+            }
+            keys(&mut d, speed);
+            listen(&mut d, &mut band, &mut now, 10_000);
+            ends.push(d.universe.age());
+            while d.universe.age() < takes * 4 {
+                listen(&mut d, &mut band, &mut now, 50);
+            }
+            keys(&mut d, " ");
+            d.go_to(1103);
+            while d.goal.is_some() {
+                d.tick();
+            }
+            assert_eq!((d.universe.age(), d.universe.population()), (1103, 116));
+        }
+        println!("PACE at {speed}: {ends:?} generations in 10 s, without sound and with");
+        assert!(ends[1].abs_diff(ends[0]) * 8 <= ends[0] + 8, "{speed}: {ends:?}");
+    }
+}
+
+/// Sound needs memory. What needs all of it is more important.
+#[test]
+fn a_crowd_goes_before_sound() {
+    let mut dice = Dice(seed(77));
+    let soup = Pack::from_cells((0..208 * 208).filter(|_| dice.roll(3) == 0).map(|i| (i % 208, i / 208)));
+    let spread = Pack::from_cells((0..196).flat_map(|i| [(0, 0), (1, 0), (2, 0), (1, 1)].map(|(x, y)| (i % 14 * 60 + x, i / 14 * 60 + y))));
+    for (what, cells) in [("one soup", soup), ("everywhere", spread)] {
+        let file = life_core::rle::drawing(&cells, life_core::rle::BOARD);
+        let mut ends = Vec::new();
+        for sound in [false, true] {
+            let mut d = desk(&with(&[("drawing", file.as_bytes())]));
+            let (mut band, mut now) = (Band::default(), 0);
+            keys(&mut d, &format!("{LEFT}\r5"));
+            assert_eq!(d.universe.population(), cells.population());
+            let mut off = 0;
+            if sound {
+                keys(&mut d, "p");
+                off = (!d.loud) as u64;
+                assert!(d.loud || d.say.as_ref().is_some_and(|s| s.0.contains("too much")));
+                keys(&mut d, "\r");
+            }
+            while d.universe.age() < 400 && now < 900_000 {
+                let was = d.loud;
+                listen(&mut d, &mut band, &mut now, 1);
+                if was && !d.loud {
+                    off = d.universe.age();
+                    assert!(d.say.as_ref().is_some_and(|s| s.0.contains("Sound off")), "{:?}", d.say);
+                }
+            }
+            d.go_to(1000);
+            while d.goal.is_some() && !d.stuck {
+                d.tick();
+            }
+            println!("CROWD {what}, sound {sound}: {} alive at {}, off at {off}", d.universe.population(), d.universe.age());
+            ends.push((d.universe.age(), d.universe.population()));
+        }
+        assert_eq!(ends[0], ends[1]);
+        // The sound is on already when the crowd is opened: all of it is there a moment later.
+        let mut d = desk(&with(&[("drawing", file.as_bytes())]));
+        let (mut band, mut now) = (Band::default(), 0);
+        keys(&mut d, &format!("{LEFT}{LEFT}p\r{BACK}{RIGHT}"));
+        for _ in 0..2 {
+            listen(&mut d, &mut band, &mut now, 1);
+        }
+        println!("  opened with sound on: {} alive, loud {}, {:?}", d.universe.population(), d.loud, d.say);
+        assert!(d.start.name().contains("drawing") && d.universe.population() > cells.population() * 3 / 4);
+    }
+}
+
+#[test]
+fn settings_that_cannot_be_read_are_left_alone() {
+    for bad in [&b"{\"version\":2,\"volume\":3,\"tempo\":1}"[..], b"no"] {
+        let m = with(&[("sound", bad)]);
+        let mut d = desk(&m);
+        assert_eq!((d.sound.volume, d.sound.tempo), (3, 4));
+        keys(&mut d, &format!("p{UP}"));
+        assert_eq!((d.sound.volume, &m.all.borrow()["sound"][..]), (4, bad));
+    }
+    // Nobody can store more than there is.
+    let d = desk(&with(&[("sound", b"{\"version\":1,\"volume\":200,\"tempo\":0}")]));
+    assert_eq!((d.sound.volume, d.sound.tempo), (8, 1));
+}
+
 /// Watches the screen as an eye would, with its own idea of a flash: brightness of
 /// squares that goes up and down again by a tenth.
 #[derive(Default)]
@@ -657,6 +841,9 @@ fn mash(part: u64, letters: &str, gap: u32) {
             g.spoil();
         }
         pages[d.page as usize] += 1;
+        if d.sounding() {
+            d.beat = (now / d.sound.step_ms() as u64) as usize % 16;
+        }
         let mut painted = false;
         g.show(now, |p| screens::draw(&mut d, p), |a, dark| {
             painted = true;
@@ -686,6 +873,8 @@ fn random_keys_5() { mash(35, "iIiiii\r\r9 Ezxfnww\u{8}\u{8}\u{2190}\u{2191}\u{2
 #[test]
 fn random_keys_6() { mash(36, "uuu\r\r\r\r 012345678eEw 9frn\u{8}\u{8}\u{2190}\u{2190}\u{2191}\u{2191}\u{2191}\u{2192}\u{2193}\u{2193}\u{2193}+>,i\u{11}", 8) }
 #[test]
+fn random_keys_7() { mash(37, "pppp\r\r\r  ud9wi\u{8}\u{8}\u{2190}\u{2191}\u{2192}\u{2192}\u{2193}\u{2193}+-?rl", 9) }
+#[test]
 fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0l+\u{8}\u{2192}", 3) }
 
 /// Sixty presses, sixteen a second, of whatever repaints a lot: a large part of the
@@ -695,7 +884,7 @@ fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0l+\u{8}\u{2192}", 3) }
 fn quick_presses_do_not_swap_the_screen() {
     let field = Pack::from_cells((0..90_000).filter(|i| i % 7 < 5).map(|i| (i % 300, i / 300)));
     let file = life_core::rle::drawing(&field, life_core::rle::BOARD);
-    for (first, presses) in [("", "n"), ("\r", "n"), ("\r", "r"), ("", "\r\u{8}"), ("", "m\u{8}"), ("n", "m\u{8}"), ("n", "?\u{8}"), ("n", "\u{2190}\r\u{8}\u{2192}"), ("\u{2190}", "\r\u{8}"), ("\u{2190}\r", "zxf"), ("\u{2190}\r", "e\u{14}n"), ("\u{2190}\r", "rwn"), ("m", "\u{2193}"), ("\u{2190}\r", "i"), ("n", "u\u{8}"), ("u", "\u{2193}"), ("u\u{2191}\r", "4"), ("u\u{2193}\u{2193}\r", "wn"), ("\u{2190}\ri", "n\u{2193}\r\u{8}i")] {
+    for (first, presses) in [("", "n"), ("\r", "n"), ("\r", "r"), ("", "\r\u{8}"), ("", "m\u{8}"), ("n", "m\u{8}"), ("n", "?\u{8}"), ("n", "\u{2190}\r\u{8}\u{2192}"), ("\u{2190}", "\r\u{8}"), ("\u{2190}\r", "zxf"), ("\u{2190}\r", "e\u{14}n"), ("\u{2190}\r", "rwn"), ("m", "\u{2193}"), ("\u{2190}\r", "i"), ("n", "u\u{8}"), ("u", "\u{2193}"), ("u\u{2191}\r", "4"), ("u\u{2193}\u{2193}\r", "wn"), ("\u{2190}\ri", "n\u{2193}\r\u{8}i"), ("\u{2190}\r", "p\u{8}"), ("p", "n")] {
         for odd in [0, 1] {
             let m = with(&[("drawing", file.as_bytes())]);
             let mut d = desk(&m);

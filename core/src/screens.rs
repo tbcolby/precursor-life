@@ -11,6 +11,7 @@ use crate::pack::Bounds;
 use crate::picture::{area, Area, Face, Ink, Picture};
 use crate::pulse;
 use crate::say::{commas, short, span};
+use crate::sound::{Score, FASTEST, LOUDEST, STEPS, TONES};
 use crate::rule::{Rule, LIFE};
 use crate::starts::Start;
 use crate::view::{self, Style};
@@ -31,7 +32,13 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         return;
     }
     let style = Style { night: d.night, trail: d.trailing && d.page != Page::Draw, grid: d.page == Page::Draw };
-    view::draw(p, &d.universe, &d.eye, SKY, style, &mut d.trail);
+    let seen = view::draw(p, &d.universe, &d.eye, SKY, style, &mut d.trail);
+    if d.sounding() {
+        let top = if matches!(d.page, Page::Library | Page::Rules | Page::Make) { LIST } else { 0 };
+        d.score = Score::of(&seen, top / d.eye.dots(), d.universe.population());
+        line(p, d, top);
+    }
+    drop(seen);
     let (w, h) = p.size();
     p.fill(area(0, SKY, w, h - SKY), Ink::Light);
     p.fill(area(0, SKY, w, 1), Ink::Dark);
@@ -45,6 +52,7 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     match d.page {
         Page::Show => show(d, p),
         Page::Run => run(d, p),
+        Page::Sound => sound(d, p),
         Page::Leap => leap(d, p),
         Page::Library => {
             list(d, p);
@@ -194,7 +202,7 @@ fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
             (asked, Some(real)) => format!("Space stop   + - speed, wants {}, gets {} a second", short(asked), short(real)),
             (asked, None) => format!("Space stop   1 to 9 + - speed, now {} a second", short(asked)),
         };
-        hints(p, &a, "Z X closer, farther   arrows look   L leap   ? all keys");
+        hints(p, &a, "Z X closer, farther   L leap   P sound   ? all keys");
     }
 }
 
@@ -207,6 +215,45 @@ fn gait(g: Gait) -> String {
         Gait::Crowded => "Step by step: too many different places for leaps.".into(),
         Gait::Walls => "Step by step: leaps need a world without edges.".into(),
     }
+}
+
+/// Where the sound is: a line over the sky, and a mark for each tone.
+fn line<S: Shelf>(p: &mut Picture, d: &Desk<S>, top: i32) {
+    let (sky, ink) = if d.night { (Ink::Dark, Ink::Light) } else { (Ink::Light, Ink::Dark) };
+    let x = (d.beat % STEPS) as i32 * WIDE / STEPS as i32 + WIDE / STEPS as i32 / 2;
+    for y in (top + 2..SKY).step_by(6) {
+        p.fill(area(x, y, 1, 2), ink);
+    }
+    for t in (0..TONES as i32).filter(|t| d.score.steps[d.beat % STEPS] >> t & 1 == 1) {
+        let y = SKY - (2 * t + 1) * (SKY - top) / (2 * TONES as i32);
+        p.fill(area(x - 5, y - 5, 11, 11), sky);
+        p.frame(area(x - 4, y - 4, 9, 9), 2, ink);
+    }
+}
+
+/// How loud, how fast.
+fn sound<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    p.text(LEFT, SKY + 5, Face::Big, Ink::Dark, "The sound of it");
+    p.right(RIGHT, SKY + 10, Face::Small, Ink::Dark, if d.loud { "on" } else { "off" });
+    let row = |p: &mut Picture, x: i32, what: &str, n: u8, of: u8, words: &str| {
+        p.text(x, SKY + 27, Face::Bold, Ink::Dark, what);
+        for i in 0..of {
+            let a = area(x + 50 + i as i32 * 9, SKY + 28, 7, 9);
+            if i < n { p.fill(a, Ink::Dark) } else { p.frame(a, 1, Ink::Dark) }
+        }
+        p.text(x, SKY + 41, Face::Small, Ink::Dark, words);
+    };
+    let pace = d.sound.pace();
+    let pace = if pace % 10 == 0 { format!("{}", pace / 10) } else { format!("{}.{}", pace / 10, pace % 10) };
+    row(p, LEFT, "Volume", d.sound.volume, LOUDEST, "Never louder than this.");
+    row(p, LEFT + 176, "Tempo", d.sound.tempo, FASTEST, &format!("At most {pace} step{} a second.", if pace == "1" { "" } else { "s" }));
+    let words = match &d.say {
+        Some((s, _)) => s.as_str(),
+        None if d.mute => "Nothing plays sound here. You can still see the line.",
+        None => "What lives under the line sounds, high above low.",
+    };
+    p.text(LEFT, SKY + 53, Face::Small, Ink::Dark, words);
+    hints(p, "\u{2191} \u{2193} volume   \u{2190} \u{2192} tempo   Space off and on", "Enter back to the sky, with the sound as it is");
 }
 
 /// How far to leap?
@@ -567,7 +614,7 @@ fn show<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         if i == d.choice as i32 { p.disc(x, y, 3, Ink::Dark) } else { p.fill(area(x, y, 2, 2), Ink::Dark) }
     }
     let a = if blank { "Enter draw" } else { "Enter watch it closely" };
-    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw"), "M library   U other rules   ? all keys   Backspace leave");
+    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw{}", if d.start_is_blank() { "" } else { "   P with sound" }), "M library   U other rules   ? all keys   Backspace leave");
     // The film has captions.
     if d.start == Start::Film {
         let text = match FILM.scene(d.shown).2 {
@@ -634,6 +681,7 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
         (", .", "one generation back, one on"),
         ("< >", "a hundred back, a hundred on"),
         ("R", "again from the beginning"),
+        ("P", "play it: sound, how loud and how fast"),
     ]),
     ("Camera", &[
         ("Z X", "closer, farther"),

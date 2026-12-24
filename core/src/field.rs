@@ -160,6 +160,15 @@ impl Field {
     /// Memory it holds.
     pub fn bytes(&self) -> usize { self.slabs.len() * SLAB * TILE_BYTES }
 
+    /// Never have more than so many tiles. False if there are more already.
+    pub fn keep_to(&mut self, most: usize) -> bool {
+        let ok = self.slabs.len() * SLAB <= most.next_multiple_of(SLAB);
+        if ok {
+            self.most = most;
+        }
+        ok
+    }
+
     pub fn set_rule(&mut self, r: Rule) {
         self.rule = r;
         self.wake();

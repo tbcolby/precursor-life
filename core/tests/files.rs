@@ -31,7 +31,7 @@ fn write(kind: Kind, p: &Pack) -> String {
 fn cells(w: &What) -> Pack {
     match w {
         What::Cells(p, _) => p.clone(),
-        What::Tree(t) => files::tree(t).expect("what was looked through can be read").pack(10_000).unwrap(),
+        What::Tree(t) => files::tree(t, NODES).expect("what was looked through can be read").pack(10_000).unwrap(),
     }
 }
 
@@ -159,7 +159,7 @@ fn damage_does_no_harm() {
                     Ok(f) => {
                         assert!(f.name.len() <= 28 && f.name.is_ascii());
                         if let What::Tree(t) = &f.what {
-                            assert!(!files::tree(t).expect("in order").is_empty());
+                            assert!(!files::tree(t, NODES).expect("in order").is_empty());
                         }
                     }
                     Err(e) => assert!(!e.is_empty() && e.len() < 130, "{e}"),
@@ -190,7 +190,7 @@ fn every_file_in_order_fits_in_the_quadtree() {
         assert!(text.len() <= LONGEST);
         let f = files::read(text.as_bytes()).unwrap();
         let What::Tree(t) = f.what else { panic!() };
-        assert!(files::tree(&t).unwrap().population() >= 1 << 53);
+        assert!(files::tree(&t, NODES).unwrap().population() >= 1 << 53);
     }
 }
 

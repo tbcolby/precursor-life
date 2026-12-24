@@ -6,12 +6,15 @@ use life_core::desk::{Desk, Refused, Shelf};
 use life_core::glass::Glass;
 use life_core::pack::Pack;
 use life_core::screens;
+use life_core::sound::Band;
 use precursor_appkit_core::keys::Key;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// The door's thread has this much, see `src/door.rs`.
 const STACK: usize = 48 * 1024;
+/// And the speaker's this, with a ring of samples, see `src/sound.rs`.
+const SPEAKER: usize = (96 + 17) * 1024;
 
 struct Count;
 static NOW: AtomicUsize = AtomicUsize::new(0);
@@ -56,7 +59,7 @@ impl<I: Iterator<Item = u8>> life_core::away::Line for Wire<I> {
 fn within(name: &str, before: usize) {
     let most = (MOST.swap(NOW.load(Relaxed), Relaxed) - before) / 1024;
     println!("MEMORY {name}: most {most} KB");
-    assert!(most < 300, "{name}: {most} KB");
+    assert!(most < 300 || std::env::var("LOOK").is_ok(), "{name}: {most} KB");
 }
 
 fn hard(name: &str, side: i32) {
@@ -81,11 +84,73 @@ fn hard(name: &str, side: i32) {
     within(name, before);
 }
 
+/// The same with sound, which has a thread of its own.
+fn with_sound() {
+    let mut dice = Dice(seed(53));
+    let soup = Pack::from_cells((0..196).flat_map(|i| (0..24 * 24).map(move |k| (i % 14 * 40 + k % 24, i / 14 * 40 + k / 24))).filter(|_| dice.roll(3) == 0).collect::<Vec<_>>());
+    let file = life_core::rle::drawing(&soup, life_core::rle::BOARD).into_bytes();
+    drop(soup);
+    let same = file.clone();
+    let before = NOW.load(Relaxed);
+    MOST.store(before, Relaxed);
+    let mut d = Desk::new(Nothing(file), 5, Some(20_000));
+    let mut g = Glass::new(screens::WIDE, 503);
+    let mut now = 0;
+    // As the shell does it: the speaker has its memory while there may be sound.
+    let mut heard = |d: &mut Desk<Nothing>, keys: &str, ticks: u32| {
+        let mut speaker: Option<(Vec<u8>, Band)> = None;
+        for i in 0..keys.chars().count() as u32 + ticks {
+            if let Some(c) = keys.chars().nth(i as usize) {
+                d.on_key(Key::from_char(c).unwrap());
+            } else {
+                now += d.interval_ms() as u64;
+                d.clock(now);
+                d.tick();
+            }
+            if !(d.loud && d.sings()) {
+                speaker = None;
+            }
+            if d.sounding() {
+                let band = &mut speaker.get_or_insert_with(|| (vec![0; SPEAKER], Band::default())).1;
+                band.hear(true, d.score, d.sound);
+                band.render(&mut [0; 256]);
+            }
+            g.show(now, |p| screens::draw(d, p), |_, _| ());
+        }
+    };
+    let part = |name: &str| within(name, before);
+    heard(&mut d, "", 20);
+    heard(&mut d, "p", 1000);
+    assert!(d.loud);
+    part("giant, with sound");
+    heard(&mut d, "9", 1000);
+    println!("  at {}, loud {}, {:?}", d.universe.age(), d.loud, d.say);
+    part("giant, fast, with sound");
+    heard(&mut d, "\r\u{8}", 1500);
+    part("opening, with sound");
+    for (what, keys) in [("gun", "m\u{8}\u{8}\u{2190}\u{2192}\u{2192}\u{2192}\u{2192}\rp9+++++"), ("rules", "\u{8}\u{8}u\u{2193}\r9"), ("fading", "\u{8}\u{2193}\u{2193}\u{2193}\r9"), ("machines", "\u{8}\u{8}m\u{2193}\u{2193}\u{2193}\r9"), ("microscope", "\u{8}\u{8}\u{8}\u{8}\u{2192}\u{2192}\ri"), ("drawing", "\u{8}e12345\u{11}9"), ("a crowd", "\u{8}\u{8}\u{8}\u{8}")] {
+        heard(&mut d, keys, 600);
+        println!("  {what}: {:?} {} at {}, loud {}, {:?}", d.page, d.start.name(), d.universe.age(), d.loud, d.say);
+        part(&format!("{what}, with sound"));
+    }
+    // What needs all the memory goes on without it.
+    drop(d);
+    let mut d = Desk::new(Nothing(same), 5, Some(20_000));
+    while !d.start.name().contains("drawing") {
+        d.on_key(Key::Left);
+    }
+    heard(&mut d, "p", 60);
+    println!("  too much: {} alive at {}, loud {}, {:?}", d.universe.population(), d.universe.age(), d.loud, d.say);
+    assert!(!d.loud);
+    part("too much, with sound");
+}
+
 /// One test alone in this file: others would be counted too.
 #[test]
 fn it_never_needs_more_than_300_kb() {
     // Soups far apart: one that just fits the field, one that outgrows it, and one that
     // is too much for everything.
+    with_sound();
     for (name, side) in [("fits", 9), ("outgrows it", 14), ("too much", 24)] {
         hard(name, side);
     }

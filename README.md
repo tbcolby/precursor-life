@@ -12,6 +12,7 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 - **The microscope**: `I` lists what is on the board, by name, with how many, period and speed, and frames each one. What it says is measured there and then. Enter takes one out alone.
 - **Files**: RLE, .cells and .mc (macrocell), in and out, through a small web page in your own network. A damaged file is refused with a sentence that says what is wrong with it. `S` keeps what you see on your own shelf.
 - **Other rules**: `U` shows 21 of them, alive, and lets you make your own: with how many neighbors a cell is born and lives on, and whether it fades before it goes. Worlds can be endless, a board with walls, a ring, or wrapped with or without a twist (`W`).
+- **Sound**: press `P` and the universe plays. A line goes over the sky, and what lives under it sounds like small bells, high above and low below, over a slow heartbeat. It is off until you ask for it, and never louder or faster than you set it.
 - **Leaps.** The engine never works anything out twice, so where there is order it jumps: millions of generations in a second for a glider gun. `L` leaps as far as you say. Where there is chaos it goes step by step, and says so.
 - **Zoom** from one cell to a dot that is millions of cells wide. The camera stays with the pattern by itself until you take over.
 - **Back in time**, one generation or a hundred, all the way to the beginning.
@@ -29,6 +30,7 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | Enter | Watch it closely |
 | | `M` | The library (`/` does the same) |
 | | `U` | Other rules |
+| | `P` | Watch it, with sound |
 | | `E` | Draw, starting from it |
 | | `R` | Another random one, or from the beginning |
 | Watching | Space, Enter | Stop and go |
@@ -47,7 +49,12 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | `M` | The library (`/` does the same) |
 | | `S` | Keep it on your shelf, as it is now |
 | | `I` | The microscope: what is on the board? |
+| | `P` | Sound, and how loud and how fast |
 | | `G` | Files, to and from a computer |
+| Sound | ↑ ↓ | Louder, softer |
+| | ← → | A slower or a faster line |
+| | Space, `P` | Off and on |
+| | Enter | Back to watching, with the sound as it is |
 | Microscope | ↑ ↓ | Another kind |
 | | ← → | One after the other |
 | | Enter | Take it out alone. Backspace brings you back |
@@ -77,6 +84,12 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 
 Fast flashing of a large area can cause seizures, and Life can flash. Every picture passes a check (`core/src/calm.rs`) before it is shown: no more than a fifth of the screen turns light and dark more than three times in any second. A change of a large part from light to dark, as from night to day, comes once a second at most. A picture that would do more waits, while the universe goes on, and then shows what was wanted last. There is no switch for it.
 
+## The sound
+
+Eight volumes and six tempos, from one and a half steps a second to six. The volume is the largest sample there can be, and the tempo is that of the line, not of the universe: at 320 generations a second it is as calm as at one. Tests hold it to both. It plays wherever something is alive on the screen, and is silent while you draw, look through the microscope or have the page for files open, and when the universe stands still. How loud it is in your room also depends on the device: begin softly with headphones.
+
+Sound takes a tenth of a megabyte. A pattern that needs that much itself goes first: the sound switches itself off and says so.
+
 ## Storage
 
 PDDB dictionary `life`:
@@ -84,6 +97,7 @@ PDDB dictionary `life`:
 - `best`: the two records, as JSON with a `version`. The same as in 0.1.
 - `drawing`: your last drawing in the run length format (RLE) other Life programs read, with its place and its rule. Drawings from 0.1 open.
 - `looks`: night or day.
+- `sound`: volume and tempo, as JSON with a `version`. Not whether it is on: it never is when Life opens.
 - `rule`: the rule you made last, such as `B3/S23` or `B2/S/3`.
 - `mine`: the list of your shelf, as JSON with a `version`, and `mine-0`, `mine-1` and so on: what is on it, as RLE or as a macrocell file. Up to 100, each up to 32 KB.
 
@@ -130,12 +144,14 @@ core/src/slide.rs      the small board on which they are watched
 core/src/known.rs      what the library's machines look like, made by a test
 core/src/files.rs      RLE, .cells and .mc, in and out
 core/src/away.rs       the web page for files, without sockets
+core/src/sound.rs      what is seen as a score, and the score as samples
 core/src/desk.rs       pages, keys, speed, what is kept
 core/src/screens.rs    every page
 core/src/{pack,rle,starts,patterns,best,pulse,say,font,picture}.rs
 core/tests/            engines against a plain one, old saves, random keys, flashing, memory
 src/main.rs, app.rs    GAM registration, pump, painting
 src/door.rs            the sockets for the web page
+src/sound.rs           the thread that hands samples to the codec
 ```
 
 ## Author

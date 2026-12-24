@@ -27,6 +27,7 @@ pub mod say;
 pub mod rule;
 pub mod screens;
 pub mod slide;
+pub mod sound;
 pub mod starts;
 pub mod universe;
 pub mod view;

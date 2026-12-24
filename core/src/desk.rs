@@ -16,10 +16,11 @@ use crate::patterns::PATTERNS;
 use crate::pulse::Pulse;
 use crate::rle::{self, Board};
 use crate::rule::{Rule, LIFE};
+use crate::sound::{Score, Settings, FASTEST, LOUDEST};
 use crate::starts::{self, Start};
 use crate::field::{Edge, Walls};
 use crate::say;
-use crate::universe::{Gait, Universe, Went};
+use crate::universe::{Gait, Universe, Went, SNUG_ROOM, WIDE_ROOM};
 use crate::view::{Trail, View as Eye, NEAR};
 use crate::worlds;
 
@@ -30,6 +31,8 @@ const DRAWING: &str = "drawing";
 const LOOKS: &str = "looks";
 /// The rule you made, as text.
 const RULE: &str = "rule";
+/// Volume and tempo, as JSON.
+const SOUND: &str = "sound";
 /// The list of your own shelf. Each thing on it is under its own key.
 const MINE: &str = "mine";
 const TOO_BIG: &str = "That is too big for the memory here.";
@@ -153,6 +156,8 @@ pub enum Page {
     Rules,
     /// Make one.
     Make,
+    /// How loud, and how fast.
+    Sound,
 }
 
 /// What a rule on that page begins with.
@@ -305,6 +310,20 @@ pub struct Desk<S: Shelf> {
     pub digit: (usize, usize),
     /// What was on the board before the page of rules.
     before: Option<Lent>,
+    /// Is the sound on? It never is when the app opens.
+    pub loud: bool,
+    pub sound: Settings,
+    keep_sound: bool,
+    /// What there is to hear, from the last picture.
+    pub score: Score,
+    /// The step that is heard now, for the line. The shell says so.
+    pub beat: usize,
+    /// Nothing here can play it.
+    pub mute: bool,
+    /// While the sound is on there are more ticks than pictures: not before this time.
+    due: u64,
+    /// There wasn't enough memory for the beginning: try once more.
+    once_more: bool,
     /// Where the camera was before.
     eye_before: (Eye, Follow),
     lent: Option<Lent>,
@@ -402,6 +421,14 @@ impl<S: Shelf> Desk<S> {
             with: With::Its,
             digit: (0, 3),
             before: None,
+            loud: false,
+            sound: Settings::default(),
+            keep_sound: true,
+            score: Score::default(),
+            beat: 0,
+            mute: false,
+            due: 0,
+            once_more: false,
             eye_before: (Eye::default(), Follow::Body),
             lent: None,
         };
@@ -412,6 +439,14 @@ impl<S: Shelf> Desk<S> {
                 None => d.keep_rule = false,
             },
             Err(Refused) => d.keep_rule = false,
+        }
+        match d.shelf.read(SOUND) {
+            Ok(None) => {}
+            Ok(Some(b)) => match serde_json::from_slice::<Settings>(&b) {
+                Ok(s) if s.version == 1 => d.sound = s.within(),
+                _ => d.keep_sound = false,
+            },
+            Err(Refused) => d.keep_sound = false,
         }
         d.preview(0);
         d
@@ -442,6 +477,7 @@ impl<S: Shelf> Desk<S> {
     pub fn playing(&self) -> bool {
         match self.page {
             Page::Show | Page::Library | Page::Rules | Page::Make => self.quiet < REST,
+            Page::Sound => true,
             Page::Run => self.goal.is_some() || (!self.paused && !self.stuck) || self.say.is_some(),
             Page::Draw => self.say.is_some(),
             Page::Keys | Page::Leap | Page::Name => false,
@@ -453,11 +489,38 @@ impl<S: Shelf> Desk<S> {
 
     /// Milliseconds from one tick to the next.
     pub fn interval_ms(&self) -> usize {
+        let ms = self.pace_ms();
+        // The line moves by itself.
+        if self.sounding() {
+            // And the universe keeps its own time.
+            let left = self.due.saturating_sub(self.now) as usize;
+            ms.min(left).min(self.sound.step_ms() as usize / 3).max(BUSY_MS)
+        } else {
+            ms
+        }
+    }
+
+    /// Does it sound now? Only while something lives on the screen, or while one
+    /// chooses how loud.
+    pub fn sounding(&self) -> bool {
+        self.loud
+            && match self.page {
+                Page::Sound => true,
+                Page::Run => self.goal.is_some() || !(self.paused || self.stuck),
+                _ => self.sings() && self.playing(),
+            }
+    }
+
+    /// Is this a page with sound?
+    pub fn sings(&self) -> bool { matches!(self.page, Page::Show | Page::Run | Page::Library | Page::Rules | Page::Make | Page::Sound) }
+
+    /// The same without sound.
+    fn pace_ms(&self) -> usize {
         match self.page {
             _ if self.goal.is_some() => BUSY_MS,
             Page::Scope if self.census.as_ref().is_some_and(|c| !c.done) => BUSY_MS,
             Page::Door => 300,
-            Page::Run if !self.paused => self.rate().1,
+            Page::Run | Page::Sound if !self.paused => self.rate().1,
             _ => SHOW_MS,
         }
     }
@@ -466,6 +529,17 @@ impl<S: Shelf> Desk<S> {
     pub fn tick(&mut self) -> bool {
         if !self.playing() || self.page == Page::Door {
             return false;
+        }
+        if self.goal.is_none() && self.sounding() {
+            if self.now < self.due {
+                return false;
+            }
+            let ms = self.pace_ms() as u64;
+            // Late ones are made up for, unless it is by more than one.
+            self.due = if self.now > self.due + ms { self.now } else { self.due } + ms;
+        }
+        if std::mem::take(&mut self.once_more) {
+            self.again();
         }
         if let Some((_, left)) = &mut self.say {
             *left -= 1;
@@ -482,7 +556,7 @@ impl<S: Shelf> Desk<S> {
                 self.quiet += 1;
                 self.live();
             }
-            Page::Run => {
+            Page::Run | Page::Sound => {
                 if self.goal.is_none() && !self.paused && !self.stuck {
                     // To a generation this many divide: then it can be reached in one leap.
                     let (n, age) = (self.rate().0, self.universe.age());
@@ -511,6 +585,8 @@ impl<S: Shelf> Desk<S> {
         match self.universe.run(to, SLICE, |_, _| ()) {
             Went::There => self.goal = None,
             Went::OnTheWay => {}
+            // The sound's memory may be enough.
+            Went::Stuck if self.loud => return self.no_room_for_sound(),
             Went::Stuck => {
                 (self.goal, self.stuck, self.paused) = (None, true, true);
             }
@@ -550,7 +626,7 @@ impl<S: Shelf> Desk<S> {
     fn ended(&mut self) {
         let Some(o) = self.universe.outcome() else { return };
         let new = match self.start {
-            _ if self.page != Page::Run || self.rule != LIFE => false,
+            _ if !matches!(self.page, Page::Run | Page::Sound) || self.rule != LIFE => false,
             Start::Snowflake | Start::Soup => self.best.random_ended(o),
             Start::Drawing(..) => self.best.drawing_ended(self.began_with, o),
             _ => false,
@@ -640,7 +716,7 @@ impl<S: Shelf> Desk<S> {
         self.eye = eye;
         self.follow = self.usual_follow(walls.is_none());
         if !self.universe.begin(cells, walls) {
-            self.say(TOO_BIG);
+            self.too_big();
         }
         self.begun();
         // In a crowd everybody has been everywhere.
@@ -694,8 +770,8 @@ impl<S: Shelf> Desk<S> {
     /// Something that only the quadtree can hold.
     fn again_tree(&mut self, text: Rc<str>) {
         self.world = 0;
-        if !self.universe.begin_with(Rc::new(move || files::tree(&text))) {
-            self.say(TOO_BIG);
+        if !self.universe.begin_with(Rc::new(move |room| files::tree(&text, room))) {
+            self.too_big();
         }
         self.eye = Eye::default();
         if let Some(b) = self.universe.bounds() {
@@ -779,6 +855,68 @@ impl<S: Shelf> Desk<S> {
         }
         self.work();
         self.stuck = false;
+    }
+
+    // ---- sound ------------------------------------------------------------------------
+
+    /// There was no room to begin.
+    fn too_big(&mut self) {
+        if self.loud {
+            self.no_room_for_sound();
+            // Not now: the sound still has its memory.
+            self.once_more = true;
+        } else {
+            self.say(TOO_BIG);
+        }
+    }
+
+    fn no_room_for_sound(&mut self) {
+        self.turn_loud(false);
+        self.say("Sound off: this takes all the memory there is.");
+    }
+
+    fn turn_loud(&mut self, on: bool) {
+        // The sound needs memory of its own.
+        self.loud = on && self.universe.have(SNUG_ROOM);
+        self.due = 0;
+        if on && !self.loud {
+            self.say("There is too much here for sound as well.");
+        }
+        if !on {
+            self.universe.have(WIDE_ROOM);
+        }
+    }
+
+    fn open_sound(&mut self) {
+        (self.page, self.goal, self.leap) = (Page::Sound, None, None);
+        if !self.loud {
+            self.turn_loud(true);
+        }
+    }
+
+    fn sound_key(&mut self, key: Key) {
+        let s = &mut self.sound;
+        match key {
+            Key::Up => s.volume = (s.volume + 1).min(LOUDEST),
+            Key::Down => s.volume = s.volume.saturating_sub(1).max(1),
+            Key::Right => s.tempo = (s.tempo + 1).min(FASTEST),
+            Key::Left => s.tempo = s.tempo.saturating_sub(1).max(1),
+            Key::Char(' ' | 'p' | 'P') => return self.turn_loud(!self.loud),
+            Key::Char('?') => return self.open_keys(),
+            Key::Enter => self.page = Page::Run,
+            k if k.is_back() => self.page = Page::Run,
+            k => {
+                self.eye_key(k);
+                return;
+            }
+        }
+        self.say = None;
+        if self.page == Page::Sound && self.keep_sound {
+            let kept = serde_json::to_vec(&self.sound).is_ok_and(|b| self.shelf.write(SOUND, &b).is_ok());
+            if !kept {
+                self.say("This couldn't be saved.");
+            }
+        }
     }
 
     // ---- other rules -----------------------------------------------------------------
@@ -1227,8 +1365,9 @@ impl<S: Shelf> Desk<S> {
     /// Open a pattern file, whatever kind it is, and keep it on your shelf. Err: what
     /// is wrong with it, and then nothing has changed.
     pub fn give(&mut self, file: Vec<u8>) -> Result<(), String> {
-        // The past would take the memory that this needs.
+        // The past would take the memory that this needs, and so would the sound.
         self.universe.forget();
+        self.turn_loud(false);
         let found = files::read(&file)?;
         drop(file);
         if self.page == Page::Draw {
@@ -1331,6 +1470,11 @@ impl<S: Shelf> Desk<S> {
                 (self.page, self.goal, self.speed) = (Page::Run, None, USUAL);
                 self.open_scope();
             }
+            Key::Char('p' | 'P') if !self.start_is_blank() => {
+                self.home = Page::Show;
+                (self.page, self.goal, self.speed, self.paused) = (Page::Run, None, USUAL, false);
+                self.open_sound();
+            }
             Key::Char('?') => self.open_keys(),
             k if k.is_back() => return Action::Leave,
             _ => {}
@@ -1368,6 +1512,7 @@ impl<S: Shelf> Desk<S> {
             Page::Scope => self.scope_key(key),
             Page::Rules => self.rules_key(key),
             Page::Make => self.make_key(key),
+            Page::Sound => self.sound_key(key),
             Page::Keys => self.page = self.behind,
         }
         Action::Stay
@@ -1477,6 +1622,7 @@ impl<S: Shelf> Desk<S> {
                 self.name = self.start.name().chars().take(LETTERS).collect();
             }
             Key::Char('g' | 'G') => self.open_door(),
+            Key::Char('p' | 'P') => self.open_sound(),
             Key::Char('i' | 'I') => self.open_scope(),
             Key::Char('u' | 'U') => self.open_rules(),
             Key::Char('e' | 'E' | 'd' | 'D') => self.open_editor(),

@@ -2,11 +2,12 @@
 //! `cargo run --release --example look -- <folder> <steps...>`
 //!
 //! Steps: letters are keys, E Enter, B Backspace, ^ v < > arrows, @1 to @4 the F keys,
-//! `:text` types exactly this, `.N` lets N pictures go by, `=name` writes a picture.
+//! What was to be heard is in `sound.wav`. `:text` types exactly this, `.N` lets N pictures go by, `=name` writes a picture.
 use life_core::desk::{Desk, Refused, Shelf, DICT};
 use life_core::glass::Glass;
 use life_core::picture::Ink;
 use life_core::screens;
+use life_core::sound::{Band, RATE};
 use precursor_appkit_core::keys::Key;
 use std::io::Write;
 
@@ -29,7 +30,14 @@ fn main() {
     // What a device would have painted.
     let mut paper = life_core::picture::Picture::new(screens::WIDE, 503);
     let (mut now, mut boxes, mut dots, mut held) = (0u64, 0, 0, 0);
+    // And played.
+    let (mut band, mut sound) = (Band::default(), Vec::<i16>::new());
     let mut show = |d: &mut Desk<Folder>, now: u64| {
+        band.hear(d.sounding(), d.score, d.sound);
+        let from = sound.len();
+        sound.resize((now * RATE as u64 / 1000) as usize, 0);
+        band.render(&mut sound[from..]);
+        d.beat = band.heard(0);
         g.show(now, |p| screens::draw(d, p), |a, dark| {
             boxes += 1;
             dots += (a.x1 - a.x0) * (a.y1 - a.y0);
@@ -86,4 +94,11 @@ fn main() {
             last = show(&mut d, now);
         }
     }
+    let bytes = 2 * sound.len() as u32;
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + bytes).to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wav.extend(RATE.to_le_bytes().into_iter().chain((2 * RATE).to_le_bytes()).chain([2, 0, 16, 0]));
+    wav.extend(b"data".iter().copied().chain(bytes.to_le_bytes()).chain(sound.iter().flat_map(|s| s.to_le_bytes())));
+    std::fs::write(format!("{}/sound.wav", a[0]), wav).unwrap();
 }
