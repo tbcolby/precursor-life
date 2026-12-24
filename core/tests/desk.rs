@@ -374,6 +374,27 @@ fn the_library_opens_what_it_finds_and_comes_back() {
     assert_eq!(d.at, 8);
 }
 
+/// What it says about speed is what a watch says.
+#[test]
+fn it_says_how_fast_it_really_is() {
+    let mut d = desk(&Mem::default());
+    keys(&mut d, "m\r9");
+    let mut now = 0;
+    for (ms, gets) in [(100, None), (103, None), (163, Some(196)), (400, Some(80)), (100, None)] {
+        for _ in 0..40 {
+            now += ms;
+            d.clock(now);
+            d.tick();
+        }
+        let (asked, real) = d.speeds();
+        assert_eq!(asked, 320);
+        match (real, gets) {
+            (Some(r), Some(g)) => assert!(r.abs_diff(g) <= g / 20, "{r} instead of {g}"),
+            (r, g) => assert_eq!(r, g, "{ms}"),
+        }
+    }
+}
+
 /// Every machine is in the middle of what the list leaves of the sky.
 #[test]
 fn every_machine_shows_itself_below_the_list() {

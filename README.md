@@ -2,7 +2,7 @@
 
 Conway's Game of Life for [Precursor](https://precursor.dev) on the Xous OS: a universe without edges, that you can look at from one cell to the whole of it, and take back to its beginning.
 
-Status: builds against xous-core without warnings, clippy-clean, host tests pass (`cd core && cargo test --release`). It has run on the real Xous in an emulator of the device. **It has never run on a real device.** What changed when: [CHANGELOG.md](CHANGELOG.md).
+Status: builds against xous-core without warnings, clippy-clean, host tests pass (`cd core && cargo test --release`). It has run on the real Xous in an emulator of the device, all but the page for files, which needs a network the emulator doesn't have: its sockets were tried on a Mac. **It has never run on a real device.** What changed when: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 

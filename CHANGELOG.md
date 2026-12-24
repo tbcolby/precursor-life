@@ -6,8 +6,10 @@
 - Six of them turned up in a search made for this app. They may have names elsewhere.
 - **Files in and out**: `G`, and a computer in the same network can get the pattern as it is now, as RLE, .cells or .mc, and send one back. A macrocell file may hold more cells than anybody could list, and it leaps. A file that is damaged, or for another rule, is refused with a sentence that says why, and nothing changes.
 - **Your own shelf**: `S` keeps what you see under a name you choose. It is in the library with everything else. F2 there throws away, after asking.
+- The speed it shows is what it really reaches. 0.3 could say 320 a second when it was 200.
 - Your drawing, your records and night or day from 0.1, 0.2 and 0.3 are where you left them.
 - Memory: up to 310 KB at the worst moment, when the largest file comes in while the largest pattern is running. Counted on a Mac by a test that fails at 320.
+- Up to ten new pictures a second, in the list too. Speed is what it was in 0.3, measured again after a fault in the emulator was repaired: the acorn 850 generations a second step by step, and a million generations of the gun in 1.3 seconds.
 
 ## 0.3.0: Leaps
 

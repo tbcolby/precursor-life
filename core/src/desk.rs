@@ -1344,7 +1344,7 @@ impl<S: Shelf> Desk<S> {
     pub fn speeds(&self) -> (u64, Option<u64>) {
         let (n, ms) = self.rate();
         let asked = (n as u128 * 1000 / ms as u128) as u64;
-        (asked, self.real.filter(|r| *r < asked as f64 * 0.6 && self.goal.is_some() && !self.paused).map(|r| r as u64))
+        (asked, self.real.filter(|r| asked >= 20 && *r < asked as f64 * 0.9 && !self.paused).map(|r| r as u64))
     }
 
     /// On a leap: percent of the way, and milliseconds it will still take.

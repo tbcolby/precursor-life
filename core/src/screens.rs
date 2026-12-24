@@ -150,7 +150,11 @@ fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         (_, Some(o)) if d.universe.seen_whole() => o.text(),
         _ if !d.paused && d.rate().0 > 32 => gait(d.universe.gait()),
         _ if d.universe.is_empty() => "Nobody here. Press E to draw.".into(),
-        _ => format!("{}: {}", d.start.name(), d.start.about()),
+        _ => {
+            let s = format!("{}: {}", d.start.name(), d.start.about());
+            // The library has said the rest already.
+            if matches!(d.start, Start::Famous(_)) || Picture::width(&s, Face::Bold) > RIGHT - LEFT { d.start.name().into() } else { s }
+        }
     };
     let mut x = LEFT;
     if d.record && d.universe.outcome().is_some() && d.say.is_none() {

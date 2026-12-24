@@ -8,3 +8,6 @@
 - `font.rs` and `picture.rs` came from precursor-studio.
 - Saves: real files of every release in `core/tests/saves/<version>/`; they must open for ever.
 - Look at pages with `cargo run --release --example look`.
+- `core/src/library.txt` is `name|fact|who|about|cells`. Add a machine only with a fact that `tests/library.rs` measures, and a finder only if it is sure; leave it blank otherwise.
+- Files from outside are looked through completely (`files::read`) before anything that is there is given up.
+- `src/door.rs` is all there is of the network, and is open only while `Page::Door` is on the screen.
