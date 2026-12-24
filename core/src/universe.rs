@@ -269,6 +269,9 @@ impl Universe {
         self.space.is_none()
     }
 
+    /// See [`Hash::squares`].
+    pub fn each_picture(&self, b: &Bounds, coarse: u8, f: &mut impl FnMut(i64, i64, &[u32; 32])) -> bool { matches!(&self.space, Some(Space::Hash(h)) if h.squares(b, coarse, f)) }
+
     pub fn each_square(&self, b: &Bounds, coarse: u8, f: &mut impl FnMut(i64, i64, u64)) {
         if let Some(Space::Hash(h)) = &self.space {
             h.each(b.x0, b.y0, b.width() as i64, b.height() as i64, coarse, f);

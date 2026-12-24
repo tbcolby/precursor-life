@@ -18,6 +18,8 @@ use crate::pack::{Block, Bounds, Pack};
 /// No node. The first one is never handed out.
 const NONE: u16 = 0;
 const HEADS: usize = 4096;
+/// Squares that are remembered while a picture is drawn: 4 KB.
+const KNOWN: usize = 32;
 /// Squares are up to 2 to this many cells wide.
 const TOP: u8 = 62;
 /// Eight by eight cells: the four children are the cells themselves, 16 to a corner.
@@ -625,6 +627,75 @@ impl Hash {
         let h = side / 2;
         for (c, k) in k.into_iter().enumerate() {
             self.look(k, l - 1, (x + (c as i64 & 1) * h, y + (c as i64 >> 1) * h), to, coarse, f);
+        }
+    }
+
+    /// The same for a picture: squares of 32 by 32 dots, a dot being 2 to the `coarse`
+    /// cells. Squares that are alike are worked out once and handed over again and
+    /// again. False if the universe is too small for them: then use [`each`](Self::each).
+    pub fn squares(&self, b: &Bounds, coarse: u8, f: &mut impl FnMut(i64, i64, &[u32; 32])) -> bool {
+        let (l, side) = (self.level(), coarse + 5);
+        if l <= side {
+            return false;
+        }
+        let half = 1i64 << (l - 1);
+        let to = Bounds { x0: b.x0, y0: b.y0, x1: b.x1.saturating_add(1), y1: b.y1.saturating_add(1) };
+        let mut known: Vec<(u16, [u32; 32])> = Vec::with_capacity(KNOWN);
+        let mut next = 0;
+        self.each_node(self.root, l, (-half, -half), &to, side, &mut |i, x, y| {
+            let k = known.iter().position(|k| k.0 == i).unwrap_or_else(|| {
+                let mut rows = [0; 32];
+                self.paint(i, side, 0, 0, coarse, &mut rows);
+                next = (next + 1) % KNOWN;
+                if known.len() < KNOWN {
+                    known.push((i, rows));
+                    known.len() - 1
+                } else {
+                    known[next] = (i, rows);
+                    next
+                }
+            });
+            f(x, y, &known[k].1);
+        });
+        true
+    }
+
+    fn each_node(&self, i: u16, l: u8, (x, y): (i64, i64), to: &Bounds, end: u8, f: &mut impl FnMut(u16, i64, i64)) {
+        let side = 1i64 << l;
+        if i == self.empty[l as usize] || x >= to.x1 || y >= to.y1 || x + side <= to.x0 || y + side <= to.y0 {
+            return;
+        }
+        if l == end {
+            return f(i, x, y);
+        }
+        for (c, k) in self.kids(i).into_iter().enumerate() {
+            self.each_node(k, l - 1, (x + (c as i64 & 1) * side / 2, y + (c as i64 >> 1) * side / 2), to, end, f);
+        }
+    }
+
+    /// The dots of a square, from dot `x`, `y` on.
+    fn paint(&self, i: u16, l: u8, x: usize, y: usize, coarse: u8, rows: &mut [u32; 32]) {
+        if i == self.empty[l as usize] {
+            return;
+        }
+        if l <= coarse {
+            rows[y] |= 1 << x;
+            return;
+        }
+        let k = self.kids(i);
+        if l == LEAF {
+            // 8 cells of a row at a time, 1, 2 or 4 cells to a dot.
+            let bits = whole(&k).to_le_bytes();
+            for (j, r) in bits.chunks(1 << coarse).enumerate() {
+                let r = r.iter().fold(0, |a, b| a | b);
+                let dots = (0..8 >> coarse).fold(0u32, |a, d| a | ((r >> (d << coarse) & ((1u16 << (1 << coarse)) - 1) as u8 != 0) as u32) << d);
+                rows[y + j] |= dots << x;
+            }
+            return;
+        }
+        let h = 1 << (l - 1 - coarse);
+        for (c, k) in k.into_iter().enumerate() {
+            self.paint(k, l - 1, x + (c & 1) * h, y + (c >> 1) * h, coarse, rows);
         }
     }
 

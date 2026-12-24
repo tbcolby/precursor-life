@@ -168,7 +168,12 @@ pub fn map(u: &Universe, view: &View, w: i32, h: i32) -> Picture {
             _ => m.dot(px, py, Ink::Dark),
         }
     });
-    if !field {
+    let done = field
+        || u.each_picture(&view.cells(w, h), c as u8, &mut |x, y, rows| {
+            let (px, py) = (near((x >> c) - x0), near((y >> c) - y0));
+            rows.iter().enumerate().filter(|r| *r.1 != 0).for_each(|(y, r)| m.bits_at(px, py + y as i32, *r, Ink::Dark));
+        });
+    if !done {
         u.each_square(&view.cells(w, h), c as u8, &mut |x, y, bits| {
             let (px, py) = (near((x >> c) - x0), near((y >> c) - y0));
             match c {
