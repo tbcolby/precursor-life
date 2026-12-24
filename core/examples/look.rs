@@ -16,6 +16,8 @@ impl Shelf for Folder {
     fn read(&self, key: &str) -> Result<Option<Vec<u8>>, Refused> { Ok(std::fs::read(self.0.join(key)).ok()) }
 
     fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), Refused> { std::fs::write(self.0.join(key), bytes).map_err(|_| Refused) }
+
+    fn remove(&mut self, key: &str) -> Result<(), Refused> { std::fs::remove_file(self.0.join(key)).map_err(|_| Refused) }
 }
 
 fn main() {

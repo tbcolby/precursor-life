@@ -63,6 +63,10 @@ impl Pack {
         let (mut out, mut open, mut row) = (Vec::new(), BTreeMap::new(), 0);
         for (x, y) in cells {
             if y >> 3 != row {
+                if out.len() + open.len() > out.capacity() {
+                    // Not doubled every time: there isn't that much memory.
+                    out.reserve_exact(open.len().max(256));
+                }
                 out.extend(std::mem::take(&mut open).into_iter().map(|(x, bits)| Block { y: row, x, bits }));
                 row = y >> 3;
             }
@@ -110,6 +114,14 @@ impl Pack {
 
     /// The same cells somewhere else.
     pub fn moved(&self, dx: i32, dy: i32) -> Pack { Self::from_cells(self.cells().map(|(x, y)| (x + dx, y + dy))) }
+
+    /// The same by so many whole blocks, which needs no memory if nobody shares it.
+    pub fn moved_blocks(mut self, dx: i32, dy: i32) -> Pack {
+        for b in Rc::make_mut(&mut self.0) {
+            (b.x, b.y) = (b.x + dx, b.y + dy);
+        }
+        self
+    }
 
     /// With its middle at 0, 0.
     pub fn centred(&self) -> Pack {

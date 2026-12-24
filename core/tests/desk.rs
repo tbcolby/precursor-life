@@ -28,6 +28,14 @@ impl Shelf for Mem {
         self.all.borrow_mut().insert(key.into(), bytes.into());
         Ok(())
     }
+
+    fn remove(&mut self, key: &str) -> Result<(), Refused> {
+        if self.broken {
+            return Err(Refused);
+        }
+        self.all.borrow_mut().remove(key);
+        Ok(())
+    }
 }
 
 fn with(files: &[(&str, &[u8])]) -> Mem {
@@ -103,6 +111,9 @@ fn keep_the_saves_of_this_version() {
     let mut d = desk(&m);
     // Day instead of night, and a glider, an acorn and one cell far to the left.
     keys(&mut d, &format!("n{LEFT}\r6{}3{}\r\u{8}", RIGHT.to_string().repeat(20), LEFT.to_string().repeat(70)));
+    // On the shelf: the glider gun as it is, and the film's giant, which is a macrocell file.
+    keys(&mut d, &format!("/gosper\r s{}My gun\r", BACK.to_string().repeat(17)));
+    keys(&mut d, &format!("{BACK}{}{RIGHT}\r s\r", BACK.to_string().repeat(7)));
     let to = format!("tests/saves/{}", env!("CARGO_PKG_VERSION"));
     std::fs::create_dir_all(&to).unwrap();
     m.all.borrow().iter().for_each(|(k, b)| std::fs::write(format!("{to}/{k}"), b).unwrap());
@@ -120,11 +131,26 @@ fn everything_kept_by_later_ones_opens() {
     for (best, drawing, looks, cells) in [
         (kept!("0.2.0", "best"), kept!("0.2.0", "drawing"), kept!("0.2.0", "looks"), kept!("0.2.0", "cells.txt")),
         (kept!("0.3.0", "best"), kept!("0.3.0", "drawing"), kept!("0.3.0", "looks"), kept!("0.3.0", "cells.txt")),
+        (kept!("0.4.0", "best"), kept!("0.4.0", "drawing"), kept!("0.4.0", "looks"), kept!("0.4.0", "cells.txt")),
     ] {
         let d = desk(&with(&[("best", best), ("drawing", drawing), ("looks", looks)]));
         assert_eq!((d.best.random, d.best.drawing, d.best.cells, d.night), (4213, 1875, 7, false));
         assert_eq!(common::cells(&d.drawing.as_ref().unwrap().0), listed(std::str::from_utf8(cells).unwrap()));
     }
+}
+
+#[test]
+fn the_shelf_of_0_4_opens() {
+    let m = with(&[
+        ("mine", include_bytes!("saves/0.4.0/mine")),
+        ("mine-0", include_bytes!("saves/0.4.0/mine-0")),
+        ("mine-1", include_bytes!("saves/0.4.0/mine-1")),
+    ]);
+    let mut d = desk(&m);
+    keys(&mut d, "/yours");
+    assert_eq!((d.hits.len(), d.start.name(), d.universe.population()), (2, "Five cells", 26_214_400));
+    keys(&mut d, &DOWN.to_string());
+    assert_eq!((d.start.name(), d.universe.population()), ("My gun", 36));
 }
 
 #[test]
@@ -306,6 +332,203 @@ fn faster_and_faster() {
     screens::draw(&mut d, &mut p);
 }
 
+// ---- the library, your shelf, files ------------------------------------------------
+
+const F1: char = '\u{11}';
+const F2: char = '\u{12}';
+const BACK: char = '\u{8}';
+
+#[test]
+fn the_library_opens_what_it_finds_and_comes_back() {
+    let mut d = desk(&Mem::default());
+    keys(&mut d, "/");
+    assert_eq!((d.page, d.hits.len(), d.start.name()), (Page::Library, 140, "Glider"));
+    keys(&mut d, "acorn");
+    assert_eq!((d.start.name(), d.universe.population()), ("Acorn", 7));
+    // It is alive in the list, and begins again when it is opened.
+    (0..30).for_each(|_| assert!(d.tick()));
+    assert!(d.universe.age() > 0);
+    keys(&mut d, "\r");
+    assert_eq!((d.page, d.universe.age(), d.paused), (Page::Run, 0, false));
+    // Back in the list with what was typed.
+    keys(&mut d, &BACK.to_string());
+    assert_eq!((d.page, d.find.as_str(), d.start.name()), (Page::Library, "acorn", "Acorn"));
+    // Letter by letter, then out.
+    keys(&mut d, &BACK.to_string().repeat(5));
+    assert_eq!((d.page, d.hits.len()), (Page::Library, 140));
+    keys(&mut d, &BACK.to_string());
+    assert_eq!((d.page, d.start.name()), (Page::Show, "Five cells"));
+    // Nothing found: nothing there, no key does harm, and the keys still type.
+    keys(&mut d, &format!("/zebra{DOWN}{LEFT}\r{F1}{F2}"));
+    assert_eq!((d.page, d.hits.len(), d.universe.population()), (Page::Library, 0, 0));
+    keys(&mut d, &BACK.to_string().repeat(5));
+    assert_eq!(d.hits.len(), 140);
+    // Round and round: up from the first is the last.
+    keys(&mut d, "\u{2191}");
+    assert_eq!(d.at, 139);
+    keys(&mut d, &format!("{DOWN}{RIGHT}"));
+    assert_eq!(d.at, 8);
+}
+
+/// Every machine is in the middle of what the list leaves of the sky.
+#[test]
+fn every_machine_shows_itself_below_the_list() {
+    let mut d = desk(&Mem::default());
+    let mut p = Picture::new(screens::WIDE, 503);
+    keys(&mut d, "n/");
+    for i in 0..140 {
+        assert_eq!(d.at, i);
+        screens::draw(&mut d, &mut p);
+        // Dark dots between the list and the ruler.
+        let dark = (life_core::desk::LIST..390).flat_map(|y| (0..screens::WIDE).map(move |x| (x, y))).filter(|&(x, y)| p.get(x, y)).count() as u64;
+        let dots = d.eye.dots() as u64;
+        assert!(dark >= d.universe.population() * (dots - dots / 4).pow(2) / 2, "{}: {dark}", d.start.name());
+        keys(&mut d, &DOWN.to_string());
+    }
+}
+
+#[test]
+fn your_shelf_keeps_and_throws_away() {
+    let m = Mem::default();
+    let mut d = desk(&m);
+    // The acorn at generation 100, under its own name, twice.
+    keys(&mut d, "/acorn\r >");
+    while d.goal.is_some() {
+        d.tick();
+    }
+    let now = d.universe.pack().unwrap();
+    keys(&mut d, "s\rs\r");
+    assert_eq!(d.page, Page::Run);
+    // Under another name.
+    keys(&mut d, &format!("s{}My Garden\r", BACK.to_string().repeat(5)));
+    // After starting again everything is there, the last first.
+    let mut d = desk(&m);
+    keys(&mut d, "/yours");
+    assert_eq!(d.hits.iter().map(|h| d.pick(*h).0.to_string()).collect::<Vec<_>>(), ["My Garden", "Acorn 2", "Acorn"]);
+    assert_eq!((d.start.name(), d.universe.pack().unwrap()), ("My Garden", now.clone()));
+    assert_eq!(m.all.borrow().len(), 4);
+    // F2 asks; another key means no. Twice means yes.
+    keys(&mut d, &format!("{F2}{DOWN}{F2}"));
+    assert_eq!(d.hits.len(), 3);
+    keys(&mut d, &F2.to_string());
+    assert_eq!(d.hits.iter().map(|h| d.pick(*h).0.to_string()).collect::<Vec<_>>(), ["My Garden", "Acorn"]);
+    assert_eq!(m.all.borrow().len(), 3);
+    // One that came with the app stays.
+    keys(&mut d, &format!("{}acorn{DOWN}{F2}{F2}", BACK.to_string().repeat(5)));
+    assert!(d.start.name() == "Acorn" && d.hits.len() == 2);
+    // Your drawing is something else, and was never touched.
+    assert!(!m.all.borrow().contains_key("drawing"));
+}
+
+#[test]
+fn a_shelf_that_cannot_be_read_is_left_alone() {
+    for bad in [&b"{}"[..], b"", b"\xff", br#"{"version":2,"next":1,"all":[]}"#] {
+        let m = with(&[("mine", bad)]);
+        let mut d = desk(&m);
+        keys(&mut d, "/acorn\rs\r");
+        assert!(d.say.as_ref().unwrap().0.starts_with("Not kept"));
+        assert_eq!((&m.all.borrow()["mine"][..], m.all.borrow().len()), (bad, 1));
+    }
+    // One thing on it is damaged, or gone: the others open, and it stays where it is.
+    let m = with(&[("mine", br#"{"version":1,"next":3,"all":[{"id":0,"name":"A","tree":false},{"id":1,"name":"B","tree":true},{"id":2,"name":"C","tree":false}]}"#), ("mine-0", b"x = 3, y = 3\n3o!"), ("mine-1", b"[M2]\n4 7")]);
+    let before = m.all.borrow().clone();
+    let mut d = desk(&m);
+    keys(&mut d, "/yours");
+    for (name, n) in [("C", 0), ("B", 0), ("A", 3)] {
+        let alive = d.universe.population();
+        assert_eq!((d.pick(d.hits[d.at]).0, alive, d.say.is_some()), (name, n, n == 0));
+        keys(&mut d, &DOWN.to_string());
+    }
+    assert_eq!(*m.all.borrow(), before);
+    // Nothing can be written: it says so, and doesn't pretend.
+    let mut d = desk(&Mem { broken: true, ..Mem::default() });
+    keys(&mut d, "/acorn\rs\r");
+    assert!(d.say.is_some());
+    keys(&mut d, "/yours");
+    assert_eq!(d.hits.len(), 0);
+}
+
+#[test]
+fn a_file_opens_runs_and_is_kept() {
+    let m = Mem::default();
+    let mut d = desk(&m);
+    keys(&mut d, "/acorn\r ");
+    // Damaged: it says why, and nothing has changed.
+    let (age, p) = (d.universe.age(), d.universe.pack());
+    let e = d.give(b"x = 3, y = 3\nbob$2bo$3o".to_vec()).unwrap_err();
+    assert!(e.contains("missing"));
+    assert_eq!((d.page, d.start.name(), d.universe.age(), d.universe.pack()), (Page::Run, "Acorn", age, p));
+    assert!(m.all.borrow().is_empty());
+    // A glider.
+    d.give(b"#N Traveler\nx = 3, y = 3\nbob$2bo$3o!".to_vec()).unwrap();
+    assert_eq!((d.page, d.start.name(), d.universe.population(), d.paused), (Page::Run, "Traveler", 5, false));
+    // The film's giant as a file, far more than blocks could hold.
+    let mut film = desk(&Mem::default());
+    keys(&mut film, "\r ");
+    let goods = film.goods();
+    let kinds: Vec<_> = goods.files.iter().map(|f| f.0).collect();
+    assert_eq!(kinds, [life_core::files::Kind::Macrocell]);
+    d.give(goods.files[0].1.clone().into_bytes()).unwrap();
+    assert_eq!((d.start.name(), d.universe.population()), ("Five cells", 26_214_400));
+    // It runs, and the way back is known.
+    keys(&mut d, " >");
+    let mut now = 0;
+    arrive(&mut d, &mut now, 1000);
+    film.go_to(100);
+    arrive(&mut film, &mut now, 1000);
+    assert_eq!((d.universe.age(), d.universe.population()), (100, film.universe.population()));
+    keys(&mut d, "<");
+    arrive(&mut d, &mut now, 1000);
+    assert_eq!((d.universe.age(), d.universe.population()), (0, 26_214_400));
+    // Walls make no sense there: it says so and goes on.
+    keys(&mut d, "w");
+    assert!(d.universe.walls().is_none() && d.say.is_some() && d.universe.population() == 26_214_400);
+    // Both are on the shelf after starting again.
+    let mut d = desk(&m);
+    keys(&mut d, "/yours");
+    assert_eq!((d.hits.len(), d.start.name(), d.universe.population()), (2, "Five cells", 26_214_400));
+    keys(&mut d, &DOWN.to_string());
+    assert_eq!((d.start.name(), d.universe.population()), ("Traveler", 5));
+}
+
+/// What goes out can be read by a second one, as it is at that moment.
+#[test]
+fn what_goes_out_comes_in() {
+    let (a, b) = (Mem::default(), Mem::default());
+    let mut d = desk(&a);
+    keys(&mut d, "/r-pent\r >");
+    while d.goal.is_some() {
+        d.tick();
+    }
+    let p = d.universe.pack().unwrap();
+    keys(&mut d, "g");
+    assert_eq!(d.page, Page::Door);
+    let goods = d.goods();
+    assert_eq!((goods.name.as_str(), goods.files.len()), ("R-pentomino", 3));
+    // The universe is still what it was.
+    assert_eq!((d.universe.age(), d.universe.pack().unwrap()), (100, p.clone()));
+    keys(&mut d, &BACK.to_string());
+    assert_eq!((d.page, d.universe.age()), (Page::Run, 100));
+    // With walls, too: then on as before, still with walls.
+    let mut w = desk(&Mem::default());
+    keys(&mut w, "/r-pent\rww >");
+    let mut now = 0;
+    arrive(&mut w, &mut now, 1000);
+    w.goods();
+    keys(&mut w, ">>");
+    arrive(&mut w, &mut now, 1000);
+    let mut v = desk(&Mem::default());
+    keys(&mut v, "/r-pent\rww >>>");
+    arrive(&mut v, &mut now, 1000);
+    assert_eq!((w.universe.age(), w.universe.pack()), (300, v.universe.pack()));
+    for (_, text) in goods.files {
+        let mut e = desk(&b);
+        e.give(text.into_bytes()).unwrap();
+        assert!(e.start.name().starts_with("R-pentomino"));
+        assert_eq!(e.universe.pack().unwrap().centred(), p.centred());
+    }
+}
+
 // ---- random keys, and flashing ------------------------------------------------------------
 
 /// Watches the screen as an eye would, with its own idea of a flash: brightness of
@@ -353,7 +576,7 @@ fn mash(part: u64, letters: &str, gap: u32) {
     let mut paper = Picture::new(screens::WIDE, 503);
     let mut judge = Judge::default();
     let (mut now, mut held, mut shown, mut most, mut left) = (0u64, 0, 0, 0, 0);
-    let mut pages = [0; 5];
+    let mut pages = [0; 8];
     for n in 0..12_000 {
         d.clock(now);
         if dice.roll(gap) == 0 {
@@ -384,7 +607,8 @@ fn mash(part: u64, letters: &str, gap: u32) {
     }
     println!("MASH part {part}: shown {shown}, held back {held}, flashing at worst {}% of the screen, universe {most} bytes, pages {pages:?}, left {left}", judge.worst);
     assert!(judge.worst < 25, "{}", judge.worst);
-    assert!(pages.iter().all(|&n| n > 20));
+    // Those with fewer letters don't see every page.
+    assert!(pages.iter().filter(|&&n| n > 20).count() >= 5);
 }
 
 const ALL: &str = "\r\r  zxf,.<>123456789+-rrwteenud?c0ll++\u{8}\u{11}\u{14}\u{2190}\u{2191}\u{2192}\u{2193}\u{2192}";
@@ -392,6 +616,8 @@ const ALL: &str = "\r\r  zxf,.<>123456789+-rrwteenud?c0ll++\u{8}\u{11}\u{14}\u{2
 fn random_keys_1() { mash(31, ALL, 12) }
 #[test]
 fn random_keys_2() { mash(32, ALL, 40) }
+#[test]
+fn random_keys_4() { mash(34, "//sgE\r\r\r unat5 \u{11}\u{12}\u{8}\u{8}\u{8}\u{14}\u{14}\u{14}\u{2190}\u{2191}\u{2192}\u{2193}+9?l", 10) }
 #[test]
 fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0l+\u{8}\u{2192}", 3) }
 

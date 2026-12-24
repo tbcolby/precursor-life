@@ -2,7 +2,8 @@
 
 use gam::menu::Point;
 use gam::PixelColor;
-use life_core::desk::{Desk, Refused, Shelf, DICT};
+use life_core::away::News;
+use life_core::desk::{Desk, Page, Refused, Shelf, DICT};
 use life_core::glass::Glass;
 use life_core::screens;
 use precursor_appkit::date::Date;
@@ -10,6 +11,8 @@ use precursor_appkit::keys::Key;
 use precursor_appkit::rng::Trng;
 use precursor_appkit::screen::Screen;
 use precursor_appkit::store::Store;
+
+use crate::door::Door;
 
 pub use life_core::desk::Action;
 
@@ -33,6 +36,13 @@ impl Shelf for Kept {
             Refused
         })
     }
+
+    fn remove(&mut self, key: &str) -> Result<(), Refused> {
+        self.0.delete(key).map_err(|e| {
+            log::error!("delete: {:?}", e);
+            Refused
+        })
+    }
 }
 
 /// Between two pictures at least this much is left for keys.
@@ -42,6 +52,9 @@ pub struct App {
     screen: Screen,
     pub desk: Desk<Kept>,
     glass: Glass,
+    trng: Trng,
+    /// Open only while its page is on the screen.
+    door: Option<Door>,
     clock: ticktimer_server::Ticktimer,
     /// Milliseconds the last picture took to make.
     spent: usize,
@@ -58,6 +71,8 @@ impl App {
             glass: Glass::new(size.x as i32, size.y as i32),
             clock: ticktimer_server::Ticktimer::new().expect("no ticktimer"),
             screen,
+            trng,
+            door: None,
             spent: 0,
         }
     }
@@ -76,14 +91,54 @@ impl App {
 
     pub fn on_key(&mut self, key: Key) -> Action {
         self.desk.clock(self.clock.elapsed_ms());
-        self.desk.on_key(key)
+        let action = self.desk.on_key(key);
+        self.see_to_the_door();
+        action
+    }
+
+    /// Open a pattern file: RLE, .cells or .mc. It runs, and is kept on your shelf.
+    /// Err: what is wrong with it, for the screen, and then nothing has changed.
+    pub fn give(&mut self, file: Vec<u8>) -> Result<(), String> { self.desk.give(file) }
+
+    /// Open or shut the door as the page says, and hear what goes on there. True if
+    /// there is something new to draw.
+    fn see_to_the_door(&mut self) -> bool {
+        if self.desk.page != Page::Door {
+            self.door = None;
+            return false;
+        }
+        if self.desk.door.is_none() {
+            let two = (self.trng.try_u32(), self.trng.try_u32());
+            let chance = if let (Ok(a), Ok(b)) = two { Some(((a as u64) << 32 | b as u64).to_le_bytes()) } else { None };
+            let opened = Door::open(self.desk.goods(), chance);
+            self.desk.door = Some(match opened {
+                Ok((door, address)) => {
+                    self.door = Some(door);
+                    Ok(address)
+                }
+                Err(why) => Err(why),
+            });
+            return true;
+        }
+        match self.door.as_ref().and_then(Door::news) {
+            None => false,
+            Some(News::Seen) => !std::mem::replace(&mut self.desk.visited, true),
+            Some(News::Came(file)) => {
+                self.door = None;
+                if let Err(e) = self.give(file) {
+                    self.desk.door = Some(Err(e));
+                }
+                true
+            }
+        }
     }
 
     /// One picture.
     pub fn on_tick(&mut self) {
         let began = self.clock.elapsed_ms();
         self.desk.clock(began);
-        if self.desk.tick() || self.glass.late() {
+        let news = self.see_to_the_door();
+        if self.desk.tick() || news || self.glass.late() {
             self.draw();
         }
         // In steps of ten, so that the pump isn't told something new all the time.
@@ -99,7 +154,11 @@ impl App {
         self.spoil();
     }
 
-    pub fn on_background(&mut self) { self.desk.on_background(); }
+    pub fn on_background(&mut self) {
+        self.desk.on_background();
+        // It opens again, with another word, when this comes back.
+        (self.door, self.desk.door) = (None, None);
+    }
 
     /// Something else has been on the screen: paint everything next time.
     pub fn spoil(&mut self) { self.glass.spoil(); }

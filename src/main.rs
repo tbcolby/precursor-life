@@ -7,6 +7,7 @@
 //! and rules, and every picture, come from the host-tested `life-core` crate.
 
 mod app;
+mod door;
 
 use num_traits::{FromPrimitive, ToPrimitive};
 use precursor_appkit::{app as kit, keys, pump, rng};

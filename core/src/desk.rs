@@ -1,9 +1,14 @@
 //! Everything between a key and a picture: which page is open, how fast time
 //! goes, where the camera looks, what is kept.
 
+use std::rc::Rc;
+
 use precursor_appkit_core::keys::Key;
 
+use crate::away::Goods;
 use crate::best::Best;
+use crate::files::{self, Kind, What};
+use crate::library::{self, Fact};
 use crate::pack::Pack;
 use crate::patterns::PATTERNS;
 use crate::pulse::Pulse;
@@ -19,6 +24,9 @@ pub const DICT: &str = "life";
 const BEST: &str = "best";
 const DRAWING: &str = "drawing";
 const LOOKS: &str = "looks";
+/// The list of your own shelf. Each thing on it is under its own key.
+const MINE: &str = "mine";
+const TOO_BIG: &str = "That is too big for the memory here.";
 
 /// The sky's height in dots; what is below it is the panel.
 pub const SKY: i32 = 412;
@@ -43,6 +51,14 @@ const SAY: u32 = 40;
 /// Changes in the editor that can be undone, and the memory they may take.
 const UNDO: usize = 40;
 const UNDO_BYTES: usize = 24 * 1024;
+/// Things on your own shelf at most.
+const SHELF: usize = 100;
+/// Letters in a name and in a search.
+const LETTERS: usize = 28;
+/// Dots at the top that the library's list takes from the sky.
+pub const LIST: i32 = 146;
+/// Rows in it.
+pub const ROWS: usize = 8;
 /// With this many cells the trail starts switched off.
 const CROWD: u64 = 1200;
 
@@ -87,6 +103,7 @@ pub trait Shelf {
     fn read(&self, key: &str) -> Result<Option<Vec<u8>>, Refused>;
     /// All of it or, if that fails, none.
     fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), Refused>;
+    fn remove(&mut self, key: &str) -> Result<(), Refused>;
 }
 
 /// The shelf didn't do it.
@@ -108,6 +125,12 @@ pub enum Page {
     Keys,
     /// How far to leap.
     Leap,
+    /// Look for a machine and see it at work.
+    Library,
+    /// A name for what goes on your shelf.
+    Name,
+    /// Files to and from another computer.
+    Door,
 }
 
 /// What the camera keeps in view by itself.
@@ -124,6 +147,33 @@ pub enum Follow {
 struct Looks {
     version: u32,
     night: bool,
+}
+
+/// Your own shelf.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Mine {
+    version: u32,
+    /// The number the next thing gets.
+    next: u32,
+    all: Vec<Own>,
+}
+
+/// One thing on it, under the key `mine-` and its number.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Own {
+    id: u32,
+    name: String,
+    /// Is it a macrocell file? Otherwise it is kept like your drawing.
+    tree: bool,
+}
+
+/// Something in the library's list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// The number of a [`library::Machine`].
+    Famous(u16),
+    /// On your own shelf, by its number there.
+    Mine(u32),
 }
 
 pub struct Desk<S: Shelf> {
@@ -182,6 +232,22 @@ pub struct Desk<S: Shelf> {
     typed: bool,
     /// On a leap: from which generation, and since when.
     leap: Option<(u64, u64)>,
+    /// Where the running page goes back to.
+    home: Page,
+    mine: Mine,
+    keep_mine: bool,
+    /// What is looked for, what was found, and which of it is chosen.
+    pub find: String,
+    pub hits: Vec<Pick>,
+    pub at: usize,
+    /// F2 was pressed once: the next one takes the thing off the shelf.
+    pub sure: bool,
+    /// The name that is being typed.
+    pub name: String,
+    /// The door: its address, or why it can't be opened. `None` until the shell says so.
+    pub door: Option<Result<String, String>>,
+    /// Somebody has looked at its page.
+    pub visited: bool,
 }
 
 impl<S: Shelf> Desk<S> {
@@ -204,6 +270,15 @@ impl<S: Shelf> Desk<S> {
                 (d, ok)
             }
             Err(Refused) => (None, false),
+        };
+        let (mine, keep_mine) = match shelf.read(MINE) {
+            Ok(None) => (Mine { version: 1, ..Mine::default() }, true),
+            // A later version may write more than this one understands.
+            Ok(Some(b)) => match serde_json::from_slice::<Mine>(&b) {
+                Ok(m) if m.version == 1 => (m, true),
+                _ => (Mine::default(), false),
+            },
+            Err(Refused) => (Mine::default(), false),
         };
         let looks = shelf.read(LOOKS).ok().flatten().and_then(|b| serde_json::from_slice::<Looks>(&b).ok());
         let mut d = Self {
@@ -247,6 +322,16 @@ impl<S: Shelf> Desk<S> {
             far: 1_000_000,
             typed: false,
             leap: None,
+            home: Page::Show,
+            mine,
+            keep_mine,
+            find: String::new(),
+            hits: Vec::new(),
+            at: 0,
+            sure: false,
+            name: String::new(),
+            door: None,
+            visited: false,
         };
         d.preview(0);
         d
@@ -276,10 +361,12 @@ impl<S: Shelf> Desk<S> {
     /// Is [`tick`](Self::tick) needed?
     pub fn playing(&self) -> bool {
         match self.page {
-            Page::Show => self.quiet < REST,
+            Page::Show | Page::Library => self.quiet < REST,
             Page::Run => self.goal.is_some() || (!self.paused && !self.stuck) || self.say.is_some(),
             Page::Draw => self.say.is_some(),
-            Page::Keys | Page::Leap => false,
+            Page::Keys | Page::Leap | Page::Name => false,
+            // Somebody may be at the door.
+            Page::Door => true,
         }
     }
 
@@ -287,6 +374,7 @@ impl<S: Shelf> Desk<S> {
     pub fn interval_ms(&self) -> usize {
         match self.page {
             _ if self.goal.is_some() => BUSY_MS,
+            Page::Door => 300,
             Page::Run if !self.paused => self.rate().1,
             _ => SHOW_MS,
         }
@@ -294,7 +382,7 @@ impl<S: Shelf> Desk<S> {
 
     /// One picture. True if there is something new to draw.
     pub fn tick(&mut self) -> bool {
-        if !self.playing() {
+        if !self.playing() || self.page == Page::Door {
             return false;
         }
         if let Some((_, left)) = &mut self.say {
@@ -307,6 +395,10 @@ impl<S: Shelf> Desk<S> {
             Page::Show => {
                 self.quiet += 1;
                 self.film();
+            }
+            Page::Library => {
+                self.quiet += 1;
+                self.live();
             }
             Page::Run => {
                 if self.goal.is_none() && !self.paused && !self.stuck {
@@ -359,7 +451,11 @@ impl<S: Shelf> Desk<S> {
             Follow::Everything => self.universe.bounds(),
         };
         if let Some(b) = b {
-            self.eye.follow(&b, crate::screens::WIDE, SKY, NEAR - 1);
+            // Under the library's list there is less sky.
+            let list = if self.page == Page::Library { LIST } else { 0 };
+            self.eye.y += self.eye.down(list / 2);
+            self.eye.follow(&b, crate::screens::WIDE, SKY - list, NEAR - 1);
+            self.eye.y -= self.eye.down(list / 2);
         }
     }
 
@@ -432,6 +528,9 @@ impl<S: Shelf> Desk<S> {
         if self.start == Start::Film && self.world == 0 {
             return self.again_giant();
         }
+        if let Start::Mine(_, What::Tree(text)) = &self.start {
+            return self.again_tree(text.clone());
+        }
         let cells = self.start.cells(self.seed);
         let walls = self.walls();
         let mut eye = Eye::default();
@@ -444,16 +543,44 @@ impl<S: Shelf> Desk<S> {
         }
         self.eye = eye;
         self.follow = if walls.is_none() { Follow::Body } else { Follow::Nothing };
-        self.trail.clear();
         if !self.universe.begin(cells, walls) {
-            self.say("That is too big for the memory here.");
+            self.say(TOO_BIG);
         }
-        self.began_with = self.universe.population();
+        self.begun();
         // In a crowd everybody has been everywhere.
         self.trailing = self.began_with < CROWD;
+        self.below_the_list();
+    }
+
+    /// In the library the middle is lower: a list is above.
+    fn below_the_list(&mut self) {
+        if let (Page::Library, Some(b)) = (self.page, self.universe.bounds()) {
+            self.eye.show(&b, crate::screens::WIDE, SKY - LIST, NEAR - 1);
+            self.eye.y -= self.eye.down(LIST / 2);
+        }
+    }
+
+    fn begun(&mut self) {
+        self.trail.clear();
+        self.began_with = self.universe.population();
         self.pulse = Pulse::default();
         self.pulse.push(self.began_with);
         (self.record, self.stuck, self.goal) = (false, false, None);
+    }
+
+    /// Something that only the quadtree can hold.
+    fn again_tree(&mut self, text: Rc<str>) {
+        self.world = 0;
+        if !self.universe.begin_with(Rc::new(move || files::tree(&text))) {
+            self.say(TOO_BIG);
+        }
+        self.eye = Eye::default();
+        if let Some(b) = self.universe.bounds() {
+            self.eye.show(&b, crate::screens::WIDE, SKY, NEAR - 1);
+        }
+        self.follow = Follow::Body;
+        self.begun();
+        self.below_the_list();
     }
 
     // ---- the opening page ---------------------------------------------------------
@@ -475,7 +602,14 @@ impl<S: Shelf> Desk<S> {
                 "Diehard" | "R-pentomino" => ramp(8, 15, 40, 0),
                 _ => (n % 2 == 0) as u64,
             },
-            Start::Drawing(..) => (n >= 10) as u64,
+            Start::Drawing(..) | Start::Mine(..) => (n >= 10) as u64,
+            Start::Famous(i) => match library::get(*i).map(|m| m.fact) {
+                None | Some(Fact::Still) => 0,
+                Some(Fact::Again(p)) if p < 10 => (n % 2 == 0) as u64,
+                Some(Fact::Again(_) | Fact::Flies(..)) => 1,
+                Some(Fact::Meets(..)) => ramp(8, 0, 1000, 0),
+                Some(_) => ramp(8, 15, 30, 3),
+            },
         }
     }
 
@@ -510,6 +644,267 @@ impl<S: Shelf> Desk<S> {
         }
     }
 
+    /// The chosen machine lives below the list.
+    fn live(&mut self) {
+        self.shown = self.shown.saturating_add(1);
+        if self.goal.is_none() {
+            match Self::pace(&self.start, self.shown) {
+                0 => return,
+                n => self.goal = Some((self.universe.age() / n + 1) * n),
+            }
+        }
+        self.work();
+        self.stuck = false;
+    }
+
+    // ---- the library --------------------------------------------------------------
+
+    fn open_library(&mut self) {
+        self.find.clear();
+        self.at = 0;
+        self.search();
+    }
+
+    /// Look again, and show what is chosen.
+    fn search(&mut self) {
+        (self.page, self.quiet, self.sure) = (Page::Library, 0, false);
+        let mine = self.mine.all.iter().rev().filter(|o| library::name_fits(&o.name, &self.find)).map(|o| Pick::Mine(o.id));
+        self.hits = mine.chain(library::find(&self.find).into_iter().map(Pick::Famous)).collect();
+        self.at = self.at.min(self.hits.len().saturating_sub(1));
+        self.choose();
+    }
+
+    fn choose(&mut self) {
+        (self.shown, self.say, self.world, self.goal) = (0, None, 0, None);
+        let start = match self.hits.get(self.at) {
+            None => Some(Start::Drawing(Pack::default(), rle::BOARD)),
+            Some(Pick::Famous(i)) => Some(Start::Famous(*i as usize)),
+            Some(Pick::Mine(id)) => self.fetch(*id),
+        };
+        match start {
+            Some(s) => {
+                self.start = s;
+                self.again();
+            }
+            None => {
+                self.start = Start::Drawing(Pack::default(), rle::BOARD);
+                self.again();
+                self.say("This one can't be read. It is left as it is.");
+            }
+        }
+    }
+
+    /// The name of something in the list, and a word about it.
+    pub fn pick(&self, p: Pick) -> (&str, String) {
+        match p {
+            Pick::Famous(i) => library::get(i as usize).map_or(("", String::new()), |m| (m.name, m.fact.short())),
+            Pick::Mine(id) => (self.mine.all.iter().find(|o| o.id == id).map_or("", |o| &o.name), "yours".into()),
+        }
+    }
+
+    fn library_key(&mut self, key: Key) {
+        self.quiet = 0;
+        let (n, sure) = (self.hits.len(), std::mem::take(&mut self.sure));
+        let at = self.at;
+        let to = |d: &mut Self, at: usize| {
+            d.at = at;
+            d.choose();
+        };
+        match key {
+            _ if n == 0 && matches!(key, Key::Up | Key::Down | Key::Left | Key::Right | Key::Enter | Key::F(1 | 2)) => {}
+            Key::Up => to(self, (at + n - 1) % n),
+            Key::Down => to(self, (at + 1) % n),
+            Key::Left => to(self, at.saturating_sub(ROWS)),
+            Key::Right => to(self, (at + ROWS).min(n - 1)),
+            Key::Enter => {
+                self.home = Page::Library;
+                (self.page, self.paused, self.speed) = (Page::Run, false, USUAL);
+                let say = self.say.take();
+                self.again();
+                self.say = self.say.take().or(say);
+            }
+            Key::F(1) => self.open_door(),
+            Key::F(2) => match self.hits[self.at] {
+                Pick::Famous(_) => self.say("This one stays. Only your own can be thrown away."),
+                Pick::Mine(id) if sure => self.throw_away(id),
+                Pick::Mine(_) => self.sure = true,
+            },
+            Key::Backspace if !self.find.is_empty() => {
+                self.find.pop();
+                self.search();
+            }
+            k if k.is_back() => {
+                self.page = Page::Show;
+                self.preview(self.choice);
+            }
+            Key::Char(c) if (c.is_ascii_graphic() || c == ' ') && self.find.len() < LETTERS => {
+                self.find.push(c);
+                self.at = 0;
+                self.search();
+            }
+            _ => {}
+        }
+    }
+
+    // ---- your own shelf -------------------------------------------------------------
+
+    fn own_key(id: u32) -> String { format!("{MINE}-{id}") }
+
+    fn fetch(&self, id: u32) -> Option<Start> {
+        let own = self.mine.all.iter().find(|o| o.id == id)?;
+        let bytes = self.shelf.read(&Self::own_key(id)).ok()??;
+        let what = if own.tree {
+            files::read(&bytes).ok()?.what
+        } else {
+            let (p, b) = rle::read_drawing(std::str::from_utf8(&bytes).ok()?)?;
+            What::Cells(p, b)
+        };
+        Some(Start::Mine(own.name.as_str().into(), what))
+    }
+
+    /// Put something on the shelf. The list is written last: if anything fails before,
+    /// all that was there is still there. Err: why not.
+    fn put(&mut self, name: &str, tree: bool, text: &str) -> Result<String, &'static str> {
+        if !self.keep_mine {
+            return Err("Not kept: there is a shelf here that this version can't read.");
+        }
+        if self.mine.all.len() >= SHELF {
+            return Err("Not kept: your shelf is full. F2 in the library throws away.");
+        }
+        let taken = |n: &str| self.mine.all.iter().any(|o| o.name == n);
+        let name = match name.trim() {
+            "" => "No name",
+            n => n,
+        };
+        // A second one of the same name gets a number.
+        let name = std::iter::once(name.to_string()).chain((2..).map(|i| format!("{name} {i}"))).find(|n| !taken(n)).unwrap_or_default();
+        let mut mine = self.mine.clone();
+        let id = mine.next;
+        mine.next += 1;
+        mine.all.push(Own { id, name: name.clone(), tree });
+        let kept = self.shelf.write(&Self::own_key(id), text.as_bytes()).is_ok() && self.keep_list(&mine);
+        if !kept {
+            self.shelf.remove(&Self::own_key(id)).ok();
+            return Err("It couldn't be kept.");
+        }
+        self.mine = mine;
+        Ok(name)
+    }
+
+    fn keep_list(&mut self, mine: &Mine) -> bool { serde_json::to_vec(mine).is_ok_and(|b| self.shelf.write(MINE, &b).is_ok()) }
+
+    fn throw_away(&mut self, id: u32) {
+        let mut mine = self.mine.clone();
+        mine.all.retain(|o| o.id != id);
+        if !self.keep_list(&mine) {
+            return self.say("It couldn't be thrown away.");
+        }
+        self.mine = mine;
+        self.shelf.remove(&Self::own_key(id)).ok();
+        self.search();
+    }
+
+    /// A name for what is on the screen now.
+    fn name_key(&mut self, key: Key) {
+        match key {
+            Key::Enter => {
+                self.page = Page::Run;
+                let name = std::mem::take(&mut self.name);
+                let said = match self.universe.pack().map(|p| rle::drawing(&p, self.start.board())) {
+                    Some(t) if t.len() <= files::LONGEST => self.put(&name, false, &t),
+                    _ => match self.sheet(Kind::Macrocell, &name, files::LONGEST) {
+                        Some(t) => self.put(&name, true, &t),
+                        None => Err("Not kept: it is too big for one file."),
+                    },
+                };
+                self.say(match said {
+                    Ok(n) => format!("Kept: {n}. / finds it again."),
+                    Err(e) => e.into(),
+                });
+            }
+            Key::Backspace if !self.name.is_empty() => drop(self.name.pop()),
+            k if k.is_back() => self.page = Page::Run,
+            Key::Char(c) if (c.is_ascii_graphic() || c == ' ') && self.name.len() < LETTERS => self.name.push(c),
+            _ => {}
+        }
+    }
+
+    // ---- files ------------------------------------------------------------------------
+
+    /// What there is now as a file, if it fits in `room` bytes.
+    fn sheet(&mut self, kind: Kind, name: &str, room: usize) -> Option<String> {
+        let age = self.universe.age();
+        if kind == Kind::Macrocell {
+            self.universe.forget();
+            return self.universe.with_tree(|h| files::sheet(room, |out| files::write_tree(name, age, h, out)))?;
+        }
+        let p = self.universe.pack()?;
+        files::sheet(room, |out| files::write_cells(kind, name, age, &p, out))
+    }
+
+    /// Open a pattern file, whatever kind it is, and keep it on your shelf. Err: what
+    /// is wrong with it, and then nothing has changed.
+    pub fn give(&mut self, file: Vec<u8>) -> Result<(), String> {
+        // The past would take the memory that this needs.
+        self.universe.forget();
+        let found = files::read(&file)?;
+        drop(file);
+        if self.page == Page::Draw {
+            self.close_editor();
+        }
+        let name = if found.name.is_empty() { "From a file".to_string() } else { found.name };
+        let before = std::mem::replace(&mut self.start, Start::Mine(name.as_str().into(), found.what));
+        (self.world, self.say) = (0, None);
+        self.again();
+        if self.universe.is_empty() {
+            self.start = before;
+            self.again();
+            return Err(TOO_BIG.into());
+        }
+        let kept = match self.start.clone() {
+            Start::Mine(_, What::Tree(t)) => self.put(&name, true, &t),
+            Start::Mine(_, What::Cells(p, b)) => match rle::drawing(&p, b) {
+                t if t.len() <= files::LONGEST => self.put(&name, false, &t),
+                _ => Err("Opened, but not kept: it is too big for that."),
+            },
+            _ => return Ok(()),
+        };
+        self.find.clear();
+        (self.page, self.home, self.paused, self.speed, self.at) = (Page::Run, Page::Library, false, USUAL, 0);
+        match kept {
+            Ok(n) => {
+                if let Start::Mine(name, _) = &mut self.start {
+                    *name = n.as_str().into();
+                }
+                self.say(format!("{n} is on your shelf now."));
+            }
+            Err(e) => self.say(e),
+        }
+        Ok(())
+    }
+
+    fn open_door(&mut self) {
+        (self.behind, self.page) = (self.page, Page::Door);
+        (self.goal, self.leap, self.paused, self.door, self.visited) = (None, None, true, None, false);
+    }
+
+    /// What somebody at the door can take home. It all has to fit in memory together.
+    pub fn goods(&mut self) -> Goods {
+        self.universe.forget();
+        let name = self.start.name().to_string();
+        let mut room = files::LONGEST;
+        let mut all = Vec::new();
+        for kind in Kind::ALL {
+            if let Some(t) = self.sheet(kind, &name, room) {
+                room -= t.len();
+                all.push((kind, t));
+            }
+        }
+        Goods { name, files: all }
+    }
+
+    // ---- the opening page's keys ----------------------------------------------------
+
     fn show_key(&mut self, key: Key) -> Action {
         // A rested screen only wakes up.
         self.quiet = 0;
@@ -522,8 +917,9 @@ impl<S: Shelf> Desk<S> {
                     self.paused = true;
                     self.open_editor();
                 } else {
-                    self.again();
+                    self.home = Page::Show;
                     (self.page, self.paused, self.speed) = (Page::Run, false, USUAL);
+                    self.again();
                 }
             }
             Key::Char('e' | 'E' | 'd' | 'D') => {
@@ -541,6 +937,7 @@ impl<S: Shelf> Desk<S> {
                 self.again();
             }
             Key::Char('n' | 'N') => self.turn_night(),
+            Key::Char('/') => self.open_library(),
             Key::Char('?') => self.open_keys(),
             k if k.is_back() => return Action::Leave,
             _ => {}
@@ -568,6 +965,13 @@ impl<S: Shelf> Desk<S> {
             Page::Run => self.run_key(key),
             Page::Draw => self.draw_key(key),
             Page::Leap => self.leap_key(key),
+            Page::Library => self.library_key(key),
+            Page::Name => self.name_key(key),
+            Page::Door => {
+                if key.is_back() || key == Key::Enter {
+                    (self.page, self.door) = (self.behind, None);
+                }
+            }
             Page::Keys => self.page = self.behind,
         }
         Action::Stay
@@ -658,6 +1062,7 @@ impl<S: Shelf> Desk<S> {
                 self.world = (self.world + 1) % 3;
                 self.again();
                 self.say(match self.world {
+                    0 if matches!(self.start, Start::Mine(_, What::Tree(_))) => "This one has no edges. Started again.",
                     0 => "No edges. Started again.",
                     1 => "The edges touch now. Started again.",
                     _ => "Walls now, dead outside. Started again.",
@@ -668,11 +1073,20 @@ impl<S: Shelf> Desk<S> {
                 self.typed = false;
             }
             Key::Char('t' | 'T') => self.trailing = !self.trailing,
+            Key::Char('/') => self.open_library(),
+            Key::Char('s' | 'S') => {
+                (self.goal, self.paused, self.page) = (None, true, Page::Name);
+                self.name = self.start.name().chars().take(LETTERS).collect();
+            }
+            Key::Char('g' | 'G') => self.open_door(),
             Key::Char('e' | 'E' | 'd' | 'D') => self.open_editor(),
             Key::Char('?') => self.open_keys(),
             k if k.is_back() => {
                 if matches!(self.start, Start::Drawing(..)) {
                     self.choice = Self::entries() - 1;
+                }
+                if self.home == Page::Library {
+                    return self.search();
                 }
                 self.page = Page::Show;
                 self.quiet = 0;
@@ -737,13 +1151,10 @@ impl<S: Shelf> Desk<S> {
 
     /// The film's universe, seen from close to one of its millions of copies.
     fn again_giant(&mut self) {
-        self.universe.begin_with(starts::giant);
+        self.universe.begin_with(Rc::new(starts::giant));
         self.eye = Eye { x: starts::COPY, y: starts::COPY, zoom: NEAR - 1 };
-        (self.follow, self.began_with) = (Follow::Nothing, self.universe.population());
-        self.trail.clear();
-        self.pulse = Pulse::default();
-        self.pulse.push(self.began_with);
-        (self.record, self.stuck, self.goal) = (false, false, None);
+        self.follow = Follow::Nothing;
+        self.begun();
     }
 
     // ---- drawing by hand -------------------------------------------------------------

@@ -201,7 +201,7 @@ fn the_giant_is_made_of_copies() {
         }
     }
     let mut u = life_core::universe::Universe::new();
-    assert!(u.begin_with(life_core::starts::giant));
+    assert!(u.begin_with(std::rc::Rc::new(life_core::starts::giant)));
     assert_eq!(u.population(), life_core::starts::COPIES * 5);
     // Seen from the middle of a copy it is the five cells.
     let at = life_core::starts::COPY;

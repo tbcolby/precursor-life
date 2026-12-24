@@ -2,7 +2,11 @@
 
 use precursor_appkit_core::entropy::{below, SimRng};
 
+use std::rc::Rc;
+
+use crate::files::What;
 use crate::hash::{Hash, Stop};
+use crate::library;
 use crate::pack::Pack;
 use crate::patterns::{Pattern, PATTERNS};
 use crate::rle::{Board, BOARD};
@@ -22,16 +26,22 @@ pub enum Start {
     Pattern(usize),
     /// Drawn by hand.
     Drawing(Pack, Board),
+    /// One of the library, see [`library`].
+    Famous(usize),
+    /// From a file, or from your own shelf.
+    Mine(Rc<str>, What),
 }
 
 impl Start {
-    pub fn name(&self) -> &'static str {
+    pub fn name(&self) -> &str {
         match self {
             Start::Film => "Five cells",
             Start::Snowflake => "Snowflake",
             Start::Soup => "Random soup",
             Start::Pattern(i) => PATTERNS[*i].name,
             Start::Drawing(..) => "Your drawing",
+            Start::Famous(i) => library::get(*i).map_or("", |m| m.name),
+            Start::Mine(name, _) => name,
         }
     }
 
@@ -42,23 +52,28 @@ impl Start {
             Start::Soup => "a quarter of the cells alive",
             Start::Pattern(i) => PATTERNS[*i].about,
             Start::Drawing(..) => "made by hand",
+            Start::Famous(i) => library::get(*i).map_or("", |m| m.about.trim_end_matches('.')),
+            Start::Mine(..) => "from your own shelf",
         }
     }
 
     pub fn board(&self) -> Board {
         match self {
-            Start::Drawing(_, b) => *b,
+            Start::Drawing(_, b) | Start::Mine(_, What::Cells(_, b)) => *b,
             _ => BOARD,
         }
     }
 
     /// Its cells. The middle of the board is the middle of everything.
+    /// Nothing for what only the quadtree can hold.
     pub fn cells(&self, seed: u32) -> Pack {
         let mid = (BOARD.w / 2, BOARD.h / 2);
         match self {
             Start::Film => pattern(&PATTERNS[3]).moved(mid.0, mid.1),
             Start::Pattern(i) => pattern(&PATTERNS[*i]).moved(mid.0, mid.1),
-            Start::Drawing(p, _) => p.clone(),
+            Start::Drawing(p, _) | Start::Mine(_, What::Cells(p, _)) => p.clone(),
+            Start::Mine(..) => Pack::default(),
+            Start::Famous(i) => library::get(*i).map(|m| m.pack().moved(mid.0, mid.1)).unwrap_or_default(),
             Start::Soup => {
                 let mut rng = SimRng::new(seed);
                 let all = (0..BOARD.w * BOARD.h).filter(|_| below(&mut rng, 100).is_ok_and(|v| v < SOUP));

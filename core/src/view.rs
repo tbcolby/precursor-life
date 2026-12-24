@@ -30,6 +30,9 @@ impl View {
     /// Dots a cell is wide, at least one.
     pub fn dots(&self) -> i32 { if self.zoom >= 0 { CLOSE[self.zoom as usize] } else { 1 } }
 
+    /// How many cells it is so many dots down.
+    pub fn down(&self, dots: i32) -> i64 { ((dots / self.dots()) as i64) << self.coarse() }
+
     /// A dot is 2 to this many cells wide.
     pub fn coarse(&self) -> u32 { (-self.zoom).max(0) as u32 }
 

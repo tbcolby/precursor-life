@@ -2,7 +2,8 @@
 //! night.
 
 use crate::best::CHALLENGE_CELLS;
-use crate::desk::{Desk, Page, Shelf, FILM, SKY};
+use crate::desk::{Desk, Page, Pick, Shelf, FILM, LIST, ROWS, SKY};
+use crate::library;
 use crate::universe::Gait;
 use crate::patterns::PATTERNS;
 use crate::picture::{area, Area, Face, Ink, Picture};
@@ -38,6 +39,12 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         Page::Show => show(d, p),
         Page::Run => run(d, p),
         Page::Leap => leap(d, p),
+        Page::Library => {
+            list(d, p);
+            machine(d, p);
+        }
+        Page::Name => name(d, p),
+        Page::Door => door(d, p),
         _ => editor(d, p),
     }
     if d.night {
@@ -154,7 +161,7 @@ fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     if d.progress().is_some() {
         hints(p, &gait(d.universe.gait()), "Any key stops.");
     } else if d.paused {
-        hints(p, "Space go   , . one back, one on   < > a hundred   L leap", "Z X closer, farther   E draw   R again   ? all keys");
+        hints(p, "Space go   , . one back, one on   < > a hundred   L leap", "Z X closer, farther   E draw   S keep   ? all keys");
     } else {
         let a = match d.speeds() {
             (asked, Some(real)) => format!("Space stop   + - speed, wants {}, gets {} a second", short(asked), short(real)),
@@ -191,6 +198,91 @@ fn leap<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     hints(p, "\u{2190} \u{2192} ten times less or more   or type a number", "Enter leap   Backspace back   ? all keys");
 }
 
+/// What was found, above the sky.
+fn list<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let top = area(0, 0, WIDE, LIST);
+    p.fill(top, Ink::Light);
+    p.fill(area(0, LIST - 1, WIDE, 1), Ink::Dark);
+    let n = d.hits.len();
+    let x = p.text(LEFT, 7, Face::Bold, Ink::Dark, if d.find.is_empty() { "Find: " } else { &d.find });
+    p.fill(area(x + 1, 6, 2, 13), Ink::Dark);
+    if d.find.is_empty() {
+        p.text(x + 8, 8, Face::Small, Ink::Dark, "a name, or gun, ship, period 5, 1970");
+    }
+    p.right(RIGHT, 8, Face::Small, Ink::Dark, &commas(n as u64));
+    p.fill(area(0, 23, WIDE, 1), Ink::Dark);
+    if n == 0 {
+        p.text(LEFT, 34, Face::Small, Ink::Dark, "Nothing is called that, or does that.");
+        p.text(LEFT, 49, Face::Small, Ink::Dark, "Try fewer letters. Backspace takes one away.");
+    }
+    // The chosen one stays in the middle as long as it can.
+    let from = d.at.saturating_sub(ROWS / 2).min(n.saturating_sub(ROWS));
+    for (i, pick) in d.hits.iter().enumerate().skip(from).take(ROWS) {
+        let y = 25 + (i - from) as i32 * 15;
+        let (name, fact) = d.pick(*pick);
+        p.text(LEFT, y + 1, if i == d.at { Face::Bold } else { Face::Small }, Ink::Dark, name);
+        p.right(RIGHT, y + 1, Face::Small, Ink::Dark, &fact);
+        if i == d.at {
+            p.fill(area(0, y - 1, WIDE, 15), Ink::Flip);
+        }
+    }
+    if d.night {
+        p.fill(top, Ink::Flip);
+    }
+}
+
+/// Who and what the chosen one is.
+fn machine<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
+    let mine = matches!(d.hits.get(d.at), Some(Pick::Mine(_)));
+    if d.hits.is_empty() {
+        p.text(LEFT, SKY + 8, Face::Big, Ink::Dark, "The library");
+        return hints(p, "", "Backspace back");
+    }
+    let (name, _) = d.pick(d.hits[d.at]);
+    p.text(LEFT, SKY + 5, Face::Big, Ink::Dark, name);
+    let lines = match d.hits[d.at] {
+        Pick::Famous(i) => library::get(i as usize).map(|m| {
+            let who = if m.who.is_empty() { String::new() } else { format!("Found by {}.", m.who) };
+            [m.fact.text(), m.about.to_string(), who]
+        }),
+        Pick::Mine(_) => Some([format!("{} cells.", commas(d.began_with)), "From your own shelf.".into(), String::new()]),
+    };
+    let [fact, about, who] = lines.unwrap_or_default();
+    match &d.say {
+        Some((s, _)) => p.text(LEFT, SKY + 27, Face::Bold, Ink::Dark, s),
+        None => p.text(LEFT, SKY + 27, Face::Bold, Ink::Dark, &fact),
+    };
+    p.text(LEFT, SKY + 40, Face::Small, Ink::Dark, &about);
+    p.text(LEFT, SKY + 52, Face::Small, Ink::Dark, &who);
+    let a = if d.sure { "F2 again: gone for good.   Any other key keeps it." } else { "\u{2191} \u{2193} choose   Enter open   type to find" };
+    let b = if mine { "F1 files   F2 throw away   Backspace back" } else { "F1 files, in and out   Backspace back" };
+    hints(p, a, b);
+}
+
+/// A name for your shelf.
+fn name<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
+    p.text(LEFT, SKY + 8, Face::Bold, Ink::Dark, "Keep it on your shelf, as it is now. Its name:");
+    let x = p.text(LEFT, SKY + 28, Face::Big, Ink::Dark, &d.name);
+    p.fill(area(x + 2, SKY + 26, 2, 18), Ink::Dark);
+    hints(p, "Enter keep   Backspace letter by letter, and then back", "F4 back");
+}
+
+/// Files in and out.
+fn door<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
+    let (a, b) = match &d.door {
+        None => ("One moment ...", "".to_string()),
+        Some(Err(why)) => ("That isn't possible now.", why.clone()),
+        Some(Ok(at)) => {
+            p.text(LEFT, SKY + 27, Face::Bold, Ink::Dark, at);
+            let b = if d.visited { "Somebody is looking at it now." } else { "It gives out this pattern, and takes others." };
+            ("On a computer in the same network, open:", b.into())
+        }
+    };
+    p.text(LEFT, SKY + 8, Face::Bold, Ink::Dark, a);
+    p.text(LEFT, SKY + 46, Face::Small, Ink::Dark, &b);
+    hints(p, "Files: RLE, .cells, .mc", "Backspace shut it and go back");
+}
+
 fn star(p: &mut Picture, x: i32, y: i32) {
     const ROWS: [u32; 11] = [0x020, 0x020, 0x070, 0x070, 0x7ff, 0x3fe, 0x1fc, 0x0f8, 0x1dc, 0x18c, 0x306];
     ROWS.into_iter().enumerate().for_each(|(i, r)| p.bits_at(x, y + i as i32 - 1, r, Ink::Dark));
@@ -223,7 +315,7 @@ fn show<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         if i == d.choice as i32 { p.disc(x, y, 3, Ink::Dark) } else { p.fill(area(x, y, 2, 2), Ink::Dark) }
     }
     let a = if blank { "Enter draw" } else { "Enter watch it closely" };
-    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw"), "N night or day   ? all keys   Backspace leave");
+    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw"), "/ library   N night or day   ? all keys   Backspace leave");
     // The film has captions.
     if d.start == Start::Film {
         let text = match FILM.scene(d.shown).2 {
@@ -295,7 +387,14 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
         ("T", "dots where something once lived"),
         ("N", "night or day"),
     ]),
-    ("World", &[("W", "no edges, edges that touch, walls"), ("E", "draw"), ("Backspace", "back")]),
+    ("World", &[
+        ("W", "no edges, edges that touch, walls"),
+        ("E", "draw"),
+        ("/", "the library: look for a machine"),
+        ("S", "keep this on your own shelf there"),
+        ("G", "files, to and from a computer"),
+        ("Backspace", "back"),
+    ]),
     ("While drawing", &[
         ("Enter", "put a cell, or take it away"),
         ("1 to 9, 0", "drop a pattern"),
@@ -307,16 +406,16 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
 fn keys(p: &mut Picture) {
     p.text(LEFT, 12, Face::Big, Ink::Dark, "Keys");
     p.fill(area(0, 36, WIDE, 1), Ink::Dark);
-    let mut y = 48;
+    let mut y = 42;
     for (title, keys) in KEYS {
         p.text(LEFT, y, Face::Bold, Ink::Dark, title);
-        y += 18;
+        y += 16;
         for (k, what) in keys {
             p.text(LEFT + 8, y, Face::Bold, Ink::Dark, k);
             p.text(LEFT + 88, y, Face::Small, Ink::Dark, what);
-            y += 15;
+            y += 14;
         }
-        y += 8;
+        y += 6;
     }
     p.text(LEFT, p.size().1 - 16, Face::Small, Ink::Dark, "Any key goes back.");
 }

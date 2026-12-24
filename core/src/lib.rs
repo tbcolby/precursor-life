@@ -5,13 +5,16 @@
 //! The rule is B3/S23: a dead cell with exactly 3 live neighbors is born, a live
 //! cell with 2 or 3 stays, all others die.
 
+pub mod away;
 pub mod best;
 pub mod calm;
 pub mod desk;
 pub mod field;
+pub mod files;
 pub mod font;
 pub mod glass;
 pub mod hash;
+pub mod library;
 pub mod pack;
 pub mod patterns;
 pub mod picture;

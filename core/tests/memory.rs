@@ -36,6 +36,17 @@ impl Shelf for Nothing {
     fn read(&self, key: &str) -> Result<Option<Vec<u8>>, Refused> { Ok((key == "drawing" && !self.0.is_empty()).then(|| self.0.clone())) }
 
     fn write(&mut self, _: &str, _: &[u8]) -> Result<(), Refused> { Ok(()) }
+
+    fn remove(&mut self, _: &str) -> Result<(), Refused> { Ok(()) }
+}
+
+/// Somebody at the door who sends this.
+struct Wire<I>(I);
+
+impl<I: Iterator<Item = u8>> life_core::away::Line for Wire<I> {
+    fn read(&mut self, into: &mut [u8]) -> Option<usize> { Some(into.iter_mut().zip(&mut self.0).map(|(a, b)| *a = b).count()) }
+
+    fn write(&mut self, _: &[u8]) -> bool { true }
 }
 
 /// The most since the last time, and that it is little enough.
@@ -116,6 +127,74 @@ fn it_never_needs_more_than_320_kb() {
     play(&mut d, "9+++++++++++++++++++++++++", 300);
     part("gun, far ahead");
     println!("  at {}, {} alive", d.universe.age(), d.universe.population());
+    // Its line of gliders as files, and to the door.
+    let goods = d.goods();
+    println!("  goods {:?}", goods.files.iter().map(|f| (f.0, f.1.len())).collect::<Vec<_>>());
+    play(&mut d, "g", 5);
+    drop(goods);
+    part("files out");
+    // The largest files there can be, one after the other, while the last one runs.
+    let mut dice = Dice(seed(52));
+    for n in 0..6 {
+        let mut text = String::with_capacity(33_000);
+        text += if n % 2 == 0 { "[M2]\n" } else { "x = 4000, y = 9999\n" };
+        let mut squares = 0;
+        while text.len() < 28_000 {
+            if n % 2 == 1 {
+                text += if dice.roll(40) == 0 { "$" } else { ["o", "bo", "2bo", "b2o"][dice.roll(4) as usize] };
+                continue;
+            }
+            for _ in 0..4 {
+                text += ["*$", "**$", ".*$", "$"][dice.roll(4) as usize];
+            }
+            text += "*$\n";
+            squares += 1;
+            // Now and then four of the last in a larger one, and that alone in the next.
+            if squares % 5 == 4 {
+                text += &format!("4 {} {} {} {}\n", squares, squares - 1, squares - 2, squares - 3);
+                squares += 1;
+            }
+        }
+        text += if n % 2 == 0 { "" } else { "!" };
+        if n % 2 == 0 {
+            // A tower over all the fours.
+            let mut tops: Vec<u32> = (1..=squares).filter(|s| s % 5 == 0).collect();
+            let mut level = 5;
+            while tops.len() > 1 && text.len() < 31_800 {
+                tops = tops.chunks(4).map(|c| {
+                    let k = |i: usize| c.get(i).copied().unwrap_or(0);
+                    text += &format!("{level} {} {} {} {}\n", k(0), k(1), k(2), k(3));
+                    squares += 1;
+                    squares
+                }).collect();
+                level += 1;
+            }
+        }
+        let size = text.len();
+        text.shrink_to_fit();
+        // Through the door, while the last one is there and is offered.
+        play(&mut d, "g", 1);
+        let goods = d.goods();
+        let head = format!("POST /w HTTP/1.1\r\nContent-Length: {}\r\n\r\n--b\r\nContent: a\r\n\r\n", text.len() + 28);
+        let mut wire = Wire(head.into_bytes().into_iter().chain(text.into_bytes()).chain(*b"\r\n--b--\r\n"));
+        let came = goods.serve("w", &mut wire);
+        drop((wire, goods));
+        let r = match came {
+            Some(life_core::away::News::Came(f)) => d.give(f),
+            _ => Err("not at the door".into()),
+        };
+        play(&mut d, "9++++", 150);
+        println!("  file {n} of {size}: {r:?}, {:?}, at {}, {} alive, {:?}", d.page, d.universe.age(), d.universe.population(), d.say);
+        d.goods();
+        assert!(r.is_ok(), "{r:?}");
+        part("a large file");
+        play(&mut d, "<<<<s\r", 30);
+        part("and back, and kept");
+    }
+    for c in ["/", "gun", "\r9", "\u{8}", "\u{2193}\u{2193}", "\u{8}\u{8}\u{8}", "acorn\r9++"] {
+        play(&mut d, c, 200);
+    }
+    part("the library");
     // Soup, drawn over, run long and back.
     open(&mut d, "Random soup");
     play(&mut d, "9xxf", 900);

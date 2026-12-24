@@ -7,6 +7,8 @@
 //! When the field goes on, the quadtree gets another, larger chance later,
 //! because chaos often leaves order behind.
 
+use std::rc::Rc;
+
 use crate::field::{Field, Full, Walls};
 use crate::hash::{Hash, Stop};
 use crate::pack::{Block, Bounds, Pack};
@@ -91,12 +93,15 @@ pub enum Gait {
     Walls,
 }
 
+/// How to make generation 0 again when it is too big to keep.
+pub type Make = Rc<dyn Fn() -> Option<Hash>>;
+
 pub struct Universe {
     space: Option<Space>,
     age: u64,
     /// Generation 0, if it is small enough to keep, or how to make it.
     start: Option<Pack>,
-    make: Option<fn() -> Option<Hash>>,
+    make: Option<Make>,
     walls: Option<Walls>,
     /// Snapshots, oldest first.
     past: Vec<(u64, Pack)>,
@@ -153,8 +158,8 @@ impl Universe {
     }
 
     /// Generation 0 of something that only the quadtree can hold.
-    pub fn begin_with(&mut self, make: fn() -> Option<Hash>) -> bool {
-        *self = Self { short: self.short, start: None, make: Some(make), ..Self::new() };
+    pub fn begin_with(&mut self, make: Make) -> bool {
+        *self = Self { short: self.short, start: None, make: Some(make.clone()), ..Self::new() };
         self.space = make().map(Space::Hash);
         self.look();
         self.space.is_some()
@@ -260,6 +265,18 @@ impl Universe {
         }
     }
 
+    /// Everything as a quadtree, if it fits in one. The universe stays as it is.
+    pub fn with_tree<T>(&mut self, f: impl FnOnce(&Hash) -> T) -> Option<T> {
+        let ok = self.use_hash();
+        match &self.space {
+            Some(Space::Hash(h)) if ok => Some(f(h)),
+            _ => None,
+        }
+    }
+
+    /// Give back the memory of the past. The way back then starts at generation 0.
+    pub fn forget(&mut self) { self.past = Vec::new(); }
+
     /// See [`Field::each`] and [`Hash::each`].
     pub fn each_tile(&self, f: impl FnMut(i64, i64, &[u32; 32])) -> bool {
         if let Some(Space::Field(s)) = &self.space {
@@ -331,7 +348,8 @@ impl Universe {
                 // Give the memory back first.
                 drop(h);
                 match Field::from_pack(&p, TILES) {
-                    Ok(f) => {
+                    Ok(mut f) => {
+                        f.set_walls(self.walls);
                         self.space = Some(Space::Field(f));
                         true
                     }
@@ -600,7 +618,7 @@ impl Universe {
             return true;
         }
         let i = self.past.partition_point(|p| p.0 <= to);
-        if let (0, Some(make)) = (i, self.make) {
+        if let (0, Some(make)) = (i, self.make.clone()) {
             self.space = None;
             (self.space, self.age, self.counted) = (make().map(Space::Hash), 0, None);
             self.tuner = Tuner::default();

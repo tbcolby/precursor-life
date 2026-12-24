@@ -8,6 +8,8 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 
 - **It opens with a film**: five cells and one rule, and then the camera pulls back, and back, to 5,242,880 copies and about a billion living cells. None of it is a recording: press Enter and go anywhere in it. After that come a snowflake (today's, the same on every device with its clock set), a random soup, ten classic patterns, and your own drawing. Left and Right choose.
 - **No edges.** A pattern gets as much room as it needs. `W` gives you a board instead, with edges that touch or with walls.
+- **The library**: 140 machines, found by name or by what they do (`gun`, `ship c/7`, `period 5`, `1970`), each alive below the list, with who found it and when if that is sure. A test runs every one of them and measures what is written about it.
+- **Files**: RLE, .cells and .mc (macrocell), in and out, through a small web page in your own network. A damaged file is refused with a sentence that says what is wrong with it. `S` keeps what you see on your own shelf.
 - **Leaps.** The engine never works anything out twice, so where there is order it jumps: millions of generations in a second for a glider gun. `L` leaps as far as you say. Where there is chaos it goes step by step, and says so.
 - **Zoom** from one cell to a dot that is millions of cells wide. The camera stays with the pattern by itself until you take over.
 - **Back in time**, one generation or a hundred, all the way to the beginning.
@@ -23,6 +25,7 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 |---|---|---|
 | Opening page | ← → | The next thing |
 | | Enter | Watch it closely |
+| | `/` | The library |
 | | `E` | Draw, starting from it |
 | | `R` | Another random one, or from the beginning |
 | Watching | Space, Enter | Stop and go |
@@ -37,6 +40,14 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | `W` | No edges, edges that touch, walls. It starts again |
 | | `R` | From the beginning (soup and snowflakes: a new one) |
 | | `E` | Draw |
+| | `/` | The library |
+| | `S` | Keep it on your shelf, as it is now |
+| | `G` | Files, to and from a computer |
+| Library | letters | Find |
+| | ↑ ↓ ← → | Choose, one or eight at a time |
+| | Enter | Open |
+| | F1 | Files, to and from a computer |
+| | F2, twice | Throw one of your own away |
 | Drawing | arrows, Enter | Move; put a cell or take it away |
 | | `1` to `9`, `0` | Drop a pattern |
 | | `U` `C` | Undo, clear |
@@ -56,8 +67,15 @@ PDDB dictionary `life`:
 - `best`: the two records, as JSON with a `version`. The same as in 0.1.
 - `drawing`: your last drawing in the run length format (RLE) other Life programs read, with its place. Drawings from 0.1 open.
 - `looks`: night or day.
+- `mine`: the list of your shelf, as JSON with a `version`, and `mine-0`, `mine-1` and so on: what is on it, as RLE or as a macrocell file. Up to 100, each up to 32 KB.
 
 What can't be read is left alone, and the app says so when it can't save because of it.
+
+## Files, and the network
+
+`G` (F1 in the library) opens a web page at an address with a random word in it, for others in the same network. It gives out the pattern as it is now, and takes one file. It is plain HTTP: whoever can listen to your network can read along. It is there only while its page is on the screen, and shuts when a file has come in or you go back. Nothing else in Life uses the network.
+
+Read: RLE, .cells, and .mc for two kinds of cells, up to 32 KB, for the rule B3/S23 only. Comments are not kept, only the name. An .mc file may hold more cells than anybody could list; it still leaps, but it can't be drawn in.
 
 ## Limitations
 
@@ -83,11 +101,15 @@ core/src/watch.rs      notices how a run ends
 core/src/view.rs       the camera, and drawing cells at any size
 core/src/calm.rs       no flashing
 core/src/glass.rs      the screen: only what changed is painted
+core/src/library.rs    famous machines (library.txt), and finding them
+core/src/files.rs      RLE, .cells and .mc, in and out
+core/src/away.rs       the web page for files, without sockets
 core/src/desk.rs       pages, keys, speed, what is kept
 core/src/screens.rs    every page
 core/src/{pack,rle,starts,patterns,best,pulse,say,font,picture}.rs
 core/tests/            engines against a plain one, old saves, random keys, flashing, memory
 src/main.rs, app.rs    GAM registration, pump, painting
+src/door.rs            the sockets for the web page
 ```
 
 ## Author

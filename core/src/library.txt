@@ -1,0 +1,140 @@
+Glider|ship 4 1 1|Richard Guy|Everything that goes somewhere is built on this.|bo$2bo$3o!
+Lightweight spaceship|ship 4 2 0|John Conway, 1970|The smallest that flies straight.|bo2bo$o$o3bo$4o!
+Middleweight spaceship|ship 4 2 0|John Conway, 1970|One cell longer than the lightweight one.|3bo$bo3bo$o$o4bo$5o!
+Heavyweight spaceship|ship 4 2 0|John Conway, 1970|The longest of its kind that flies alone.|3b2o$bo4bo$o$o5bo$6o!
+Sidecar|ship 4 2 0||It can only fly beside another. Here it carries it.|bo6b$o5bo$o5bo$5obo2$4b2o$2bo4bo$bo$bo5bo$b6o!
+Hammerhead|ship 4 2 0||A wide head drags two ships.|5o$o4bo7b2o$o11b2ob3o$bo9b2ob4o$3b2o3b2ob2o2b2o$5bo4bo2bo$6bobobobo$7bo$7bo$6bobobobo$5bo4bo2bo$3b2o3b2ob2o2b2o$bo9b2ob4o$o11b2ob3o$o4bo7b2o$5o!
+Coe ship|ship 16 8 0|Tim Coe, 1995|Small and slow to repeat.|4b6o$2b2o5bo$2obo5bo$4bo3bo$6bo$6b2o$5b4o$5b2ob2o$7b2o!
+Crab|ship 4 1 1||Walks along the diagonal.|8b2o$7b2o$9bo$11b2o$10bo2$9bo2bo$b2o5b2o$2o5bo$2bo4bobo$4b2o2bo$4b2o!
+Canada goose|ship 4 1 1|Jason Summers, 1999|A glider in front, a large bird behind.|3o$o9b2o$bo6b3obo$3b2o2b2o$4bo$8bo$4b2o3bo$3bobob2o$3bobo2bob2o$2bo4b2o$2b2o$2b2o!
+Dart|ship 3 0 1|David Bell, 1992|Three generations a step, point first.|7bo$6bobo$5bo3bo$6b3o2$4b2o3b2o$2bo3bobo3bo$b2o3bobo3b2o$o5bobo5bo$bob2obobob2obo!
+Turtle|ship 3 1 0|Dean Hickerson, 1989|Slow and steady, one cell every three.|b3o7bo$b2o2bob2ob2o$3b3o4bo$bo2bobo3bo$o4bo4bo$o4bo4bo$bo2bobo3bo$3b3o4bo$b2o2bob2ob2o$b3o7bo!
+Spider|ship 5 0 1||Wide and low, one cell every five.|9bo7bo$3b2obobob2o3b2obobob2o$3obob3o9b3obob3o$o3bobo5bobo5bobo3bo$4b2o6bobo6b2o$b2o9bobo9b2o$b2ob2o15b2ob2o$5bo15bo!
+56P6H1V0|ship 6 0 1||A wide wing, one cell every six.|5b3o10b3o$3obo7b2o7bob3o$4bo3bo2bo2bo2bo3bo$4bo5bo4bo5bo$10b2o2b2o$7bo3bo2bo3bo$7bobo6bobo$8b10o$10bo4bo$8bo8bo$7bo10bo$8bo8bo!
+Weekender|ship 7 0 2|David Eppstein, 2000|A wide one, and in no hurry.|bo12bo$bo12bo$obo10bobo$bo12bo$bo12bo$2bo3b4o3bo$6b4o$2b4o4b4o2$4bo6bo$5b2o2b2o!
+Loafer|ship 7 1 0|Josh Ball, 2013|Pushes a loaf in front of itself, one cell every seven.|b2o2bob2o$o2bo2b2o$bobo$2bo$8bo$6b3o$5bo$6bo$7b2o!
+Copperhead|ship 10 0 1|zdr, 2016|Creeps one cell in ten. Nobody expected it.|b2o2b2o$3b2o$3b2o$obo2bobo$o6bo2$o6bo$b2o2b2o$2b4o2$3b2o$3b2o!
+Gosper glider gun|gun 30 5|Bill Gosper, 1970|The first thing found that grows for ever.|24bo$22bobo$12b2o6b2o12b2o$11bo3bo4b2o12b2o$2o8bo5bo3b2o$2o8bo3bob2o4bobo$10bo5bo7bo$11bo3bo$12b2o!
+Simkin glider gun|gun 120 5|Michael Simkin, 2015|Made of so little, and yet it fires.|2o5b2o$2o5b2o2$4b2o$4b2o5$22b2ob2o$21bo5bo$21bo6bo2b2o$21b3o3bo3b2o$26bo4$20b2o$20bo$21b3o$23bo!
+Blinker puffer 1|puffer 8 3||Flies, and drops a blinker every time.|3bo$bo3bo$o$o4bo$5o4$b2o$2ob3o$b4o$2b2o2$5b2o$3bo4bo$2bo$2bo5bo$2b6o!
+Space rake|puffer 20 5||Flies, and throws gliders behind it.|11b2o5b4o$9b2ob2o3bo3bo$9b4o8bo$10b2o5bo2bo2$8bo$7b2o8b2o$6bo9bo2bo$7b5o4bo2bo$8b4o3b2ob2o$11bo4b2o4$18b4o$o2bo13bo3bo$4bo16bo$o3bo12bo2bo$b4o!
+Block-laying switch engine|engine 144 16|Paul Callahan, 1997|Ten cells, and it never stops growing.|6bo$4bob2o$4bobo$4bo$2bo$obo!
+Five by five|engine 144 16|Paul Callahan, 1997|Fits in five by five, and grows for ever.|3obo$o$3b2o$b2obo$obobo!
+One line|engine 144 32||One cell high, and it grows for ever.|8ob5o3b3o6b7ob5o!
+Ten in a row|lasts 2 18||Ten cells make a pentadecathlon.|10o!
+Four in a T|lasts 9 12||Four cells make a traffic light.|3o$bo!
+Seven in a row|lasts 13 24||Seven cells make a honey farm.|7o!
+Century|lasts 103 15||Just over a hundred generations.|2b2o$3o$bo!
+Herschel|lasts 128 24||Throws a glider. Machines are built around it.|o$3o$obo$2bo!
+Diehard|lasts 130 0||Struggles, and then nothing is left.|6bo$2o$bo3b3o!
+B-heptomino|lasts 148 28||Turns into a glider and rubble.|ob2o$3o$bo!
+Pi-heptomino|lasts 173 55||Common in every soup.|3o$obo$obo!
+Gliders by the dozen|lasts 184 124||Throws gliders in many directions.|2o2bo$o3bo$o2b2o!
+Queen bee|lasts 202 30||Without blocks to hold it, it ruins itself.|2o$2bo$3bo$3bo$3bo$2bo$2o!
+Thunderbird|lasts 242 46||Flies nowhere, but it looks the part.|3o2$bo$bo$bo!
+R-pentomino|lasts 1103 116|John Conway, 1970|Five cells, and more than a thousand generations.|b2o$2o$bo!
+Switch engine|lasts 3910 842|Charles Corderman, 1971|An engine that breaks itself in the end.|bobo$o$bo2bo$3b3o!
+Multum in parvo|lasts 3933 633||Much from little.|3b3o$2bo2bo$bo$o!
+Acorn|lasts 5206 633|Charles Corderman, 1971|From a small acorn, a whole garden.|bo$3bo$2o2b3o!
+Rabbits|lasts 17331 1744|Andrew Trevorrow, 1986|Nine cells that multiply.|o3b3o$3o2bo$bo!
+Bunnies|lasts 17332 1744|Paul Callahan, 1997|A cousin of Rabbits, one generation longer.|o5bo$2bo3bo$2bo2bobo$bobo!
+Blom|lasts 23313 2740||Thirteen cells, and a very long story.|o10bo$b4o6bo$2b2o7bo$10bo$8bobo!
+Lidka|lasts 29055 1625|Andrzej Okrasinski, 2005|Thirteen cells, and almost thirty thousand generations.|bo$obo$bo8$8bo$6bobo$5b2obo2$4b3o!
+Blinker|osc 2||The smallest thing that moves.|3o!
+Toad|osc 2||Two rows that breathe.|b3o$3o!
+Beacon|osc 2||Two blocks that wink at each other.|2o$2o$2b2o$2b2o!
+Clock|osc 2||Turns its hand, and turns it back.|2bo$obo$bobo$bo!
+Bipole|osc 2||A barber's pole, two stripes long.|2o$obo2$2bobo$3b2o!
+Tripole|osc 2||A barber's pole, three stripes long.|2o$obo2$2bobo$5bo$4b2o!
+Quadpole|osc 2||A barber's pole, four stripes long.|2o$obo2$2bobo2$4bobo$5b2o!
+Pentapole|osc 2||A barber's pole, five stripes long.|2o$obo2$2bobo2$4bobo$7bo$6b2o!
+Hexapole|osc 2||A barber's pole, six stripes long.|2o$obo2$2bobo2$4bobo2$6bobo$7b2o!
+Heptapole|osc 2||A barber's pole, seven stripes long.|2o$obo2$2bobo2$4bobo2$6bobo$9bo$8b2o!
+Traffic light|osc 2||Four blinkers in step. Very common.|4bo$4bo$4bo2$3o3b3o2$4bo$4bo$4bo!
+Phoenix 1|osc 2||Every cell dies every time, and it lives on.|3bo$3bobo$bo$6b2o$2o$6bo$2bobo$4bo!
+Pulsar|osc 3|John Conway, 1970|The best known heartbeat of all.|2b3o3b3o2$o4bobo4bo$o4bobo4bo$o4bobo4bo$2b3o3b3o2$2b3o3b3o$o4bobo4bo$o4bobo4bo$o4bobo4bo2$2b3o3b3o!
+Cross|osc 3||A plus sign that never sits still.|2b4o$2bo2bo$3o2b3o$o6bo$o6bo$3o2b3o$2bo2bo$2b4o!
+Caterer|osc 3||Small, lopsided, and round again in three.|2bo$o3b4o$o3bo$o$3bo$b2o!
+Nine pulsars|osc 3||Three by three, side by side.|2b3o3b3o8b3o3b3o8b3o3b3o2$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$2b3o3b3o8b3o3b3o8b3o3b3o2$2b3o3b3o8b3o3b3o8b3o3b3o$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$o4bobo4bo4bo4bobo4bo4bo4bobo4bo2$2b3o3b3o8b3o3b3o8b3o3b3o5$2b3o3b3o8b3o3b3o8b3o3b3o2$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$2b3o3b3o8b3o3b3o8b3o3b3o2$2b3o3b3o8b3o3b3o8b3o3b3o$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$o4bobo4bo4bo4bobo4bo4bo4bobo4bo2$2b3o3b3o8b3o3b3o8b3o3b3o5$2b3o3b3o8b3o3b3o8b3o3b3o2$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$2b3o3b3o8b3o3b3o8b3o3b3o2$2b3o3b3o8b3o3b3o8b3o3b3o$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$o4bobo4bo4bo4bobo4bo4bo4bobo4bo$o4bobo4bo4bo4bobo4bo4bo4bobo4bo2$2b3o3b3o8b3o3b3o8b3o3b3o!
+Found here, period 3|osc 3||Turned up in a search for this app. It may have a name.|4b3o2$2bobobobo2$obo5bobo$o9bo$obo5bobo2$2bobobobo2$4b3o!
+Mold|osc 4||Something grows on a corner and is gone again.|3b2o$2bo2bo$o2bobo$4bo$ob2o$bo!
+Mazing|osc 4||A little path that chases itself.|3b2o$bobo$o5bo$bo3b2o2$3bobo$4bo!
+Pinwheel|osc 4||Turns between four blocks.|6b2o$6b2o2$4b4o$2obo4bo$2obo2bobo$3bo3b2ob2o$3bobo2bob2o$4b4o2$4b2o$4b2o!
+Octagon IV|osc 4||A large ring with a block on every side.|7b2o$7b2o2$6b4o$5bo4bo$4bo6bo$3bo8bo$2obo8bob2o$2obo8bob2o$3bo8bo$4bo6bo$5bo4bo$6b4o2$7b2o$7b2o!
+Octagon 2|osc 5||Opens and closes like a flower.|3b2o$2bo2bo$bo4bo$o6bo$o6bo$bo4bo$2bo2bo$3b2o!
+Fumarole|osc 5||Smoke comes out of the top, again and again.|3b2o$bo4bo$bo4bo$bo4bo$2bo2bo$obo2bobo$2o4b2o!
+Found here, period 5|osc 5||Turned up in a search for this app. It may have a name.|b2o8b2o$o2bo6bo2bo$obo8bobo$bo3bo2bo3bo$5bo2bo$3b2ob2ob2o$5bo2bo$5bo2bo$3b2ob2ob2o$5bo2bo$bo3bo2bo3bo$obo8bobo$o2bo6bo2bo$b2o8b2o!
+Unix|osc 6||A spark runs along it, beside a block.|b2o$b2o2$bo$obo$o2bo2b2o$4bob2o$2b2o!
+A for all|osc 6||Two halves that hand a spark across.|4b2o$3bo2bo$3b4o$bobo2bobo$o8bo$o8bo$bobo2bobo$3b4o$3bo2bo$4b2o!
+Rats|osc 6||They run around inside and never get out.|5b2o$6bo$4bo$2obob4o$2obo5bobo$3bo2b3ob2o$3bo4bo$4b3obo$7bo$6bo$6b2o!
+Three blinkers and a pulsar|osc 6||Beats in three and in two: together in six.|2b3o3b3o2$o4bobo4bo$o4bobo4bo$o4bobo4bo$2b3o3b3o2$2b3o3b3o$o4bobo4bo$o4bobo4bo$o4bobo4bo2$2b3o3b3o4$3b3ob3o!
+Found here, period 6|osc 6||Turned up in a search for this app. It may have a name.|5b3o2$ob2o2b2o$obo4bo$o$9bo$2bo4bobo$2b2o2b2obo2$2b3o!
+Burloaferimeter|osc 7||Seven generations, and a loaf shape in between.|4b2o$5bo$4bo$3bob3o$3bobo2bo$2obo3bobo$2obobo2bo$4b4o2$4b2o$4b2o!
+Figure eight|osc 8||Two squares that melt into an eight.|3o$3o$3o$3b3o$3b3o$3b3o!
+Kok's galaxy|osc 8|Jan Kok, 1971|Turns like a galaxy, all four arms at once.|6ob2o$6ob2o$7b2o$2o5b2o$2o5b2o$2o5b2o$2o$2ob6o$2ob6o!
+Blocker|osc 8||A spark in a corner, held by one block.|6bobo$5bo$2o2bo4bo$2obo2bob2o$4b2o!
+Worker bee|osc 9||Six cells swing between four hooks.|2o12b2o$bo12bo$bobo8bobo$2b2o8b2o2$5b6o2$2b2o8b2o$bobo8bobo$bo12bo$2o12b2o!
+Found here, period 10|osc 10||Turned up in a search for this app. It may have a name.|2b3o4b3o2$o12bo$o4bo2bo4bo$o4bo2bo4bo$3b2ob2ob2o$5bo2bo$5bo2bo$3b2ob2ob2o$o4bo2bo4bo$o4bo2bo4bo$o12bo2$2b3o4b3o!
+Another of period 10|osc 10||Four blocks and more around the same middle.|2b2o6b2o$2b2o6b2o$2o10b2o$2o3bo2bo3b2o$5bo2bo$3b2ob2ob2o$5bo2bo$5bo2bo$3b2ob2ob2o$5bo2bo$2o3bo2bo3b2o$2o10b2o$2b2o6b2o$2b2o6b2o!
+Tumbler|osc 14||Falls over, and falls back.|bo5bo$obo3bobo$o2bobo2bo$2bo3bo$2b2ob2o!
+Two tumblers|osc 14||Side by side, exactly in step.|2o2bobo2b2o$o2bo3bo2bo$ob2o3b2obo2$ob2o3b2obo$o2bo3bo2bo$2o2bobo2b2o!
+Pentadecathlon|osc 15|John Conway, 1970|Ten cells in a row become this.|2bo4bo$2ob4ob2o$2bo4bo!
+Four pentadecathlons|osc 15||They stand in a square and beat as one.|4b2o3bo2bo3b2o$4b5o4b5o$4b2o3bo2bo3b2o2$3o16b3o$3o16b3o$bo18bo$bo18bo$bo18bo$obo16bobo3$obo16bobo$bo18bo$bo18bo$bo18bo$3o16b3o$3o16b3o2$4b2o3bo2bo3b2o$4b5o4b5o$4b2o3bo2bo3b2o!
+Achim's p16|osc 16|Achim Flammenkamp|Four corners throw sparks at each other.|7b2o$7bobo$2bo4bob2o$b2o5bo$o2bo$3o2$10b3o$9bo2bo$4bo5b2o$2b2obo4bo$3bobo$4b2o!
+Found here, period 20|osc 20||Turned up in a search for this app. It may have a name.|2b3o8b3o$2b3o8b3o$2o2b3o4b3o2b2o$2o14b2o$3o12b3o$2bo4bo2bo4bo$2bo4bo2bo4bo$5b2ob2ob2o$7bo2bo$7bo2bo$5b2ob2ob2o$2bo4bo2bo4bo$2bo4bo2bo4bo$3o12b3o$2o14b2o$2o2b3o4b3o2b2o$2b3o8b3o$2b3o8b3o!
+Queen bee shuttle|osc 30|Bill Gosper, 1970|A queen flies to and fro between two blocks.|9bo$7bobo$6bobo$2o3bo2bo11b2o$2o4bobo11b2o$7bobo$9bo!
+Slow blinkers|osc 30||Two blinkers catch sparks from the middle.|o$o$o3$3o$3o$bo$bo$bo$obo3$obo$bo$bo$bo$3o$3o3$o$o$o!
+Merzenich's p31|osc 31|Matthias Merzenich, 2010|A sparse frame that swings in time.|7b2obo2bob2o$2o4bo2bo4bo2bo4b2o$2o5bobo4bobo5b2o$8bo6bo6$8bo6bo$2o5bobo4bobo5b2o$2o4bo2bo4bo2bo4b2o$7b2obo2bob2o!
+Twin bees shuttle|osc 46|Bill Gosper, 1971|Two queens at once. Guns are made of these.|17b2o$2o15bobo7b2o$2o17bo7b2o$17b3o4$17b3o$2o17bo7b2o$2o15bobo7b2o$17b2o!
+Achim's p144|osc 144|Achim Flammenkamp, 1994|The slowest clock here.|2o24b2o$2o24b2o$18b2o$17bo2bo$18b2o$14bo$13bobo$12bo3bo$12bo2bo2$12bo2bo$11bo3bo$12bobo$13bo$8b2o$7bo2bo$8b2o$2o24b2o$2o24b2o!
+Eater eats a glider|meets 46 7||The glider is gone, the eater is whole again.|bo$2bo$3o12$14b2o$14bobo$16bo$16b2o!
+Two gliders: nothing|meets 12 0||They meet, and both are gone.|bo$2bo$3o6$7b3o$7bo$8bo!
+Two gliders: a block|meets 13 4||They meet, and a block is left.|bo$2bo$3o5$7b3o$7bo$8bo!
+Two gliders: two blocks|meets 12 8||They meet, and two blocks are left.|7bo$7bobo$7b2o$bo$2bo$3o!
+Two gliders: a boat|meets 18 5||They meet, and a boat is left.|bo$2bo$3o8$8bo$7b2o$7bobo!
+Two gliders: a loaf|meets 17 7||They meet, and a loaf is left.|bo$2bo$3o7$7b2o$7bobo$7bo!
+Two gliders: a pond|meets 23 8||They meet, and a pond is left.|bo$2bo$3o11$9bo$8b2o$8bobo!
+Two gliders: a beehive|meets 14 6||They meet, and a beehive is left.|9bo$8bo$8b3o$bo$2bo$3o!
+Two gliders: a blinker|meets 23 3||They meet, and a blinker is left.|bo$2bo$3o8$7b2o$7bobo$7bo!
+Two gliders: an eater|meets 18 7||They meet and make what eats gliders.|bo$2bo$3o$7bobo$7b2o$8bo!
+Two gliders: one glider|meets 20 5||They meet, and one flies on another way.|bo$2bo$3o10$7b2o$7bobo$7bo!
+Two gliders: traffic light|meets 27 12||They meet, and four blinkers are left.|bo$2bo$3o10$9bo$8b2o$8bobo!
+Two gliders: honey farm|meets 29 24||They meet, and four beehives are left.|bo$2bo$3o4$8bo$7b2o$7bobo!
+Two gliders: four blocks|meets 37 16||They meet, and four blocks are left.|bo$2bo$3o13$8b3o$8bo$9bo!
+Two gliders: a big mess|meets 540 72||The longest of all in a search made for this app.|bo$2bo$3o2$8bobo$8b2o$9bo!
+Block|still||The smallest thing that stays. Two gliders can make one.|2o$2o!
+Tub|still||Four cells around an empty middle.|bo$obo$bo!
+Boat|still||A tub with a corner filled in.|2o$obo$bo!
+Ship|still||A boat with both corners filled in.|2o$obo$b2o!
+Barge|still||A tub drawn long.|bo$obo$bobo$2bo!
+Beehive|still||Common after every explosion.|b2o$o2bo$b2o!
+Aircraft carrier|still||Two pairs, corner to corner.|2o$o2bo$2b2o!
+Snake|still||Lies there and does nothing at all.|2obo$ob2o!
+Loaf|still||Next to a boat it is the usual rubble.|b2o$o2bo$bobo$2bo!
+Long boat|still||A boat with one more step.|2o$obo$bobo$2bo!
+Long snake|still||A snake with one more step.|2o$o$bo$2bo$b2o!
+Eater 1|still||Loses a corner to a glider, and grows it back.|2o$obo$2bo$2b2o!
+Pond|still||A calm ring of eight.|b2o$o2bo$o2bo$b2o!
+Mango|still||A pond drawn long.|b2o$o2bo$bo2bo$2b2o!
+Canoe|still||Two paddles and a hull.|3b2o$4bo$3bo$obo$2o!
+Long ship|still||A ship with one more step.|2o$obo$bobo$2b2o!
+Long barge|still||A barge with one more step.|bo$obo$bobo$2bobo$3bo!
+Very long snake|still||A snake with two more steps.|2o$o$bo$2bo$3bo$2b2o!
+Shillelagh|still||Named after a walking stick.|2o$o2b2o$b2obo!
+Hook with tail|still||A bent end and a straight one.|obo$2obo$3bo$3b2o!
+Tub with tail|still||One cell holds on to the tub.|bo$obo$bobo$3bo$3b2o!
+Hat|still||Stands on two feet.|2bo$bobo$bobo$2ob2o!
+Integral sign|still||Like the sign from a math book.|3b2o$2bobo$2bo$obo$2o!
+Very long ship|still||A ship with two more steps.|2o$obo$bobo$2bobo$3b2o!
+Bi-block|still||Two blocks, one empty column apart.|2ob2o$2ob2o!
+Boat-tie|still||Two boats, nose to nose.|bo$obo$b2o$3b2o$3bobo$4bo!
+Ship on boat|still||A ship and a boat, nose to nose.|2o$obo$b2o$3b2o$3bobo$4bo!
+Ship tie|still||Two ships, nose to nose.|2o$obo$b2o$3b2o$3bobo$4b2o!
+Beehive with tail|still||A hive that something holds on to.|b2o$o2bo$b2obo$4bo$4b2o!
+Block on table|still||The two never quite touch.|2b2o$2b2o2$4o$o2bo!
+Table on table|still||Two tables, top to top.|o2bo$4o2$4o$o2bo!
+Elevener|still||Eleven cells, and a hook at each end.|2o$obo$2bo$2b3o$5bo$4b2o!
+Big S|still||Two bends in one line.|4b2o$3bo2bo$3bob2o$2obo$o2bo$b2o!
+Block and dock|still||A block that waits at a pier.|3b2o$3b2o2$b4o$o4bo$2o2b2o!
+Moose antlers|still||Wide, and perfectly still.|2o5b2o$o7bo$b3ob3o$3bobo$4bo!
+Honey farm|still||Four hives around an empty field.|6bo$5bobo$5bobo$6bo2$b2o7b2o$o2bo5bo2bo$b2o7b2o2$6bo$5bobo$5bobo$6bo!
