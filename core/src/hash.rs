@@ -22,6 +22,24 @@ const HEADS: usize = 4096;
 const KNOWN: usize = 32;
 /// Squares are up to 2 to this many cells wide.
 const TOP: u8 = 62;
+/// Free nodes that are left when it is made small.
+const SPARE: usize = 64;
+/// From 2 to this many cells to a dot on, crowded places are gray. See [`Hash::squares`].
+const GRAY: u8 = 4;
+/// The order in which the dots of a spot appear as it gets lighter: from the middle.
+#[rustfmt::skip]
+const SPOT: [u16; 64] = [
+    62, 52, 48, 32, 42, 46, 58, 60,
+    54, 40, 26, 16, 22, 28, 34, 56,
+    50, 24, 14, 10, 4, 12, 30, 44,
+    36, 18, 8, 2, 0, 6, 20, 38,
+    39, 21, 7, 1, 3, 9, 19, 37,
+    45, 31, 13, 5, 11, 15, 25, 51,
+    57, 35, 29, 23, 17, 27, 41, 55,
+    61, 59, 47, 43, 33, 49, 53, 63,
+];
+/// The same for sixteen spots.
+const SPOTS: [u16; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 /// Eight by eight cells: the four children are the cells themselves, 16 to a corner.
 const LEAF: u8 = 3;
 
@@ -226,6 +244,55 @@ impl Hash {
         } else {
             Ok(())
         }
+    }
+
+    /// Keep only what is there now, in as few nodes as that takes, for a time when the
+    /// memory is needed elsewhere. False if it takes more than `most`: then nothing
+    /// changed. See [`grow`](Self::grow).
+    pub fn shrink(&mut self, most: usize) -> bool {
+        self.held.clear();
+        let mut keep: Vec<u16> = self.empty[LEAF as usize..].to_vec();
+        keep.extend(self.there());
+        keep.sort_unstable();
+        keep.dedup();
+        if keep.len() + SPARE > most {
+            return false;
+        }
+        // In order: a node only ever moves down, to a place that has been read already.
+        let place = |i: u16| keep.binary_search(&i).map_or(NONE, |n| n as u16 + 1);
+        for (n, &i) in keep.iter().enumerate() {
+            let old = self.nodes[i as usize];
+            let kid = if old.level > LEAF { old.kid.map(place) } else { old.kid };
+            self.nodes[n + 1] = Node { kid, later: NONE, next: NONE, ..old };
+        }
+        self.root = place(self.root);
+        self.empty.iter_mut().for_each(|e| *e = place(*e));
+        self.nodes.truncate(keep.len() + 1);
+        self.nodes.shrink_to_fit();
+        self.heads.fill(NONE);
+        for i in 1..self.nodes.len() {
+            let r = row(&self.nodes[i].kid);
+            self.nodes[i].next = self.heads[r];
+            self.heads[r] = i as u16;
+        }
+        (self.free, self.room) = (NONE, 0);
+        self.grow(keep.len() + SPARE);
+        true
+    }
+
+    /// Have at least so many nodes.
+    pub fn grow(&mut self, room: usize) {
+        let from = self.nodes.len();
+        if from >= room {
+            return;
+        }
+        self.nodes.reserve_exact(room - from);
+        self.nodes.resize(room, Node::default());
+        for i in (from..room).rev() {
+            self.nodes[i].next = self.free;
+            self.free = i as u16;
+        }
+        self.room += room - from;
     }
 
     // ---- time ---------------------------------------------------------------
@@ -633,6 +700,10 @@ impl Hash {
     /// The same for a picture: squares of 32 by 32 dots, a dot being 2 to the `coarse`
     /// cells. Squares that are alike are worked out once and handed over again and
     /// again. False if the universe is too small for them: then use [`each`](Self::each).
+    ///
+    /// A dot with anything alive in it is set. From far away a crowd would be one white
+    /// area then, in which nothing moves. So where most dots are set they become spots
+    /// as in a newspaper, larger where more is alive.
     pub fn squares(&self, b: &Bounds, coarse: u8, f: &mut impl FnMut(i64, i64, &[u32; 32])) -> bool {
         let (l, side) = (self.level(), coarse + 5);
         if l <= side {
@@ -642,10 +713,14 @@ impl Hash {
         let to = Bounds { x0: b.x0, y0: b.y0, x1: b.x1.saturating_add(1), y1: b.y1.saturating_add(1) };
         let mut known: Vec<(u16, [u32; 32])> = Vec::with_capacity(KNOWN);
         let mut next = 0;
+        let crowd = if coarse >= GRAY { self.crowds() } else { Vec::new() };
         self.each_node(self.root, l, (-half, -half), &to, side, &mut |i, x, y| {
             let k = known.iter().position(|k| k.0 == i).unwrap_or_else(|| {
                 let mut rows = [0; 32];
                 self.paint(i, side, 0, 0, coarse, &mut rows);
+                if !crowd.is_empty() && rows.iter().map(|r| r.count_ones()).sum::<u32>() > 32 {
+                    self.spots(i, side, coarse, &crowd, &mut rows);
+                }
                 next = (next + 1) % KNOWN;
                 if known.len() < KNOWN {
                     known.push((i, rows));
@@ -671,6 +746,42 @@ impl Hash {
         for (c, k) in self.kids(i).into_iter().enumerate() {
             self.each_node(k, l - 1, (x + (c as i64 & 1) * side / 2, y + (c as i64 >> 1) * side / 2), to, end, f);
         }
+    }
+
+    /// How many cells of a hundred are alive in each square there is, as the upper half of
+    /// an `f32`: near enough.
+    fn crowds(&self) -> Vec<u16> {
+        let mut all = vec![0u16; self.nodes.len()];
+        for i in self.there() {
+            let n = self.node(i);
+            let d = if n.level == LEAF {
+                n.kid.iter().map(|q| q.count_ones()).sum::<u32>() as f32 / 64.0
+            } else {
+                n.kid.iter().map(|k| f32::from_bits((all[*k as usize] as u32) << 16)).sum::<f32>() / 4.0
+            };
+            all[i as usize] = (d.to_bits() >> 16) as u16;
+        }
+        all
+    }
+
+    /// Thin out the dots where they are crowded.
+    fn spots(&self, i: u16, l: u8, coarse: u8, crowd: &[u16], rows: &mut [u32; 32]) {
+        let of = |rows: &[u32; 32], x: usize, y: usize| (0..8).map(|j| (rows[y * 8 + j] >> (x * 8) & 255).count_ones()).sum::<u32>();
+        // Crowded only if more than half of eight by eight dots are set, and then more and more.
+        let full: [u32; 16] = core::array::from_fn(|k| of(rows, k % 4, k / 4).saturating_sub(32));
+        self.each_node(i, l, (0, 0), &Bounds { x0: 0, y0: 0, x1: 1 << l, y1: 1 << l }, coarse, &mut |n, x, y| {
+            let (x, y) = ((x >> coarse) as usize, (y >> coarse) as usize);
+            let full = full[y / 8 * 4 + x / 8];
+            if full == 0 {
+                return;
+            }
+            let light = (f32::from_bits((crowd[n as usize] as u32) << 16).sqrt() * 2560.0).min(960.0) as u32;
+            let light = (1024 * (32 - full) + light * full) / 32;
+            let at = SPOT[y % 8 * 8 + x % 8] * 16 + SPOTS[y / 8 * 4 + x / 8];
+            if at as u32 >= light {
+                rows[y] &= !(1 << x);
+            }
+        });
     }
 
     /// The dots of a square, from dot `x`, `y` on.

@@ -73,3 +73,31 @@ fn very_far_away() {
         assert!(n >= 1 || zoom > -4, "{zoom}: {n}");
     }
 }
+
+/// A crowd seen from far away is gray: lighter where more is alive. What stands alone
+/// stays a dot, however few cells it has.
+#[test]
+fn crowds_are_gray_and_loners_stay() {
+    let mut dice = Dice(seed(70));
+    let mut before = 0;
+    for part in [100, 30, 10, 4, 1] {
+        let c = (0..256 * 256).filter(|i| dice.roll(part) == 0 || i % 64 == 0 && i / 256 % 16 == 0).map(|i| (i % 256, i / 256));
+        // The same sixteen times: wide, and little to remember.
+        let one: Vec<_> = c.collect();
+        let c = (0..16).flat_map(|k| one.iter().map(move |(x, y)| (x + k % 4 * 256 - 512, y + k / 4 * 256 - 512)));
+        let u = Universe::from_hash(Hash::from_pack(&Pack::from_cells(c), 9000).unwrap());
+        let m = map(&u, &View { x: 0, y: 0, zoom: -4 }, 64, 64);
+        let n = (0..64 * 64).filter(|i| m.get(i % 64, i / 64)).count();
+        println!("GRAY one in {part}: {n} of 4096 dots");
+        assert!(n >= before && n < 4096, "{part}: {n}");
+        before = n;
+    }
+    // A line of gliders far apart.
+    let c: Vec<_> = (0..40).flat_map(|i| [(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)].map(|(x, y)| (x + i * 100, y + i * 100))).collect();
+    let u = Universe::from_hash(Hash::from_pack(&Pack::from_cells(c), 9000).unwrap());
+    for zoom in [-4, -5, -6] {
+        let m = map(&u, &View { x: 2000, y: 2000, zoom }, 336, 412);
+        let n = (0..336 * 412).filter(|i| m.get(i % 336, i / 336)).count() as i32;
+        assert!(n >= 40.min(4000 >> -zoom), "{zoom}: {n}");
+    }
+}

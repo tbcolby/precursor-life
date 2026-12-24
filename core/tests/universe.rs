@@ -147,3 +147,32 @@ fn ends_are_told_apart() {
     let toadlike = [(0, 0), (1, 0), (0, 1), (3, 2), (2, 3), (3, 3)];
     assert_eq!(end(&toadlike, None), Some(Outcome::Settled { at: 0, period: 2 }));
 }
+
+/// While it rests it is small, looks the same, and then goes on as if nothing had been.
+#[test]
+fn a_rest_changes_nothing() {
+    let mut d = Dice(seed(60));
+    for round in 0..60 {
+        let c: Vec<_> = d.board().into_iter().collect();
+        let (mut a, mut b) = (Universe::new(), Universe::new());
+        for u in [&mut a, &mut b] {
+            u.short = [0, u64::MAX][round % 2];
+            u.begin(p(&c), None);
+        }
+        let to = 200 + d.roll(900) as u64;
+        go(&mut a, to, 5000);
+        go(&mut b, to, 5000);
+        for _ in 0..1 + d.roll(3) {
+            assert!(a.rest());
+        }
+        assert!(a.bytes() < 60_000, "{}", a.bytes());
+        assert_eq!((a.age(), a.population(), a.bounds()), (to, b.population(), b.bounds()));
+        assert_eq!(a.pack(), b.pack());
+        go(&mut a, to + 700, 5000);
+        go(&mut b, to + 700, 5000);
+        assert_eq!(a.pack(), b.pack(), "round {round}");
+        assert!(a.back(to / 2));
+        go(&mut a, to / 2, 5000);
+        assert_eq!(a.age(), to / 2);
+    }
+}

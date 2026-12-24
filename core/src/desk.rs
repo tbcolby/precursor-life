@@ -889,8 +889,11 @@ impl<S: Shelf> Desk<S> {
     }
 
     /// What somebody at the door can take home. It all has to fit in memory together.
-    pub fn goods(&mut self) -> Goods {
-        self.universe.forget();
+    /// Err: why not.
+    pub fn goods(&mut self) -> Result<Goods, String> {
+        if !self.universe.rest() {
+            return Err("There is too much here. Go back to when it was smaller.".into());
+        }
         let name = self.start.name().to_string();
         let mut room = files::LONGEST;
         let mut all = Vec::new();
@@ -900,7 +903,7 @@ impl<S: Shelf> Desk<S> {
                 all.push((kind, t));
             }
         }
-        Goods { name, files: all }
+        Ok(Goods { name, files: all })
     }
 
     // ---- the opening page's keys ----------------------------------------------------

@@ -12,7 +12,7 @@ use precursor_appkit::rng::Trng;
 use precursor_appkit::screen::Screen;
 use precursor_appkit::store::Store;
 
-use crate::door::Door;
+use crate::door::{Door, Network};
 
 pub use life_core::desk::Action;
 
@@ -53,6 +53,7 @@ pub struct App {
     pub desk: Desk<Kept>,
     glass: Glass,
     trng: Trng,
+    network: Network,
     /// Open only while its page is on the screen.
     door: Option<Door>,
     clock: ticktimer_server::Ticktimer,
@@ -72,6 +73,7 @@ impl App {
             clock: ticktimer_server::Ticktimer::new().expect("no ticktimer"),
             screen,
             trng,
+            network: Network::default(),
             door: None,
             spent: 0,
         }
@@ -110,7 +112,7 @@ impl App {
         if self.desk.door.is_none() {
             let two = (self.trng.try_u32(), self.trng.try_u32());
             let chance = if let (Ok(a), Ok(b)) = two { Some(((a as u64) << 32 | b as u64).to_le_bytes()) } else { None };
-            let opened = Door::open(self.desk.goods(), chance);
+            let opened = self.desk.goods().and_then(|g| Door::open(&mut self.network, g, chance));
             self.desk.door = Some(match opened {
                 Ok((door, address)) => {
                     self.door = Some(door);

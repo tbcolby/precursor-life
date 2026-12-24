@@ -10,6 +10,10 @@
 //! It looks twice. Squares of 32 dots flash if their brightness changes by a tenth.
 //! Squares of 8 dots flash if it changes by half: that catches a field in which
 //! large cells blink in turn, and which is equally bright all the time.
+//!
+//! A swap of a large part from light to dark, as between night and day, is stricter
+//! still: once a second at most, however fast the keys come. The picture that waits is
+//! drawn anew when its time comes, so it shows what was wanted last.
 
 use crate::picture::Picture;
 
@@ -20,6 +24,52 @@ const SLOT_MS: u64 = 40;
 /// Slots that are remembered. That is more than a second and a quarter, because one
 /// picture can reach the screen late and the next one on time.
 const SLOTS: u64 = 32;
+
+/// Slots from one swap to the next: a second, and what one picture can be late by.
+const SWAP: u64 = 1200 / SLOT_MS;
+/// Dots of the 1024 in a large square that make it a swap: a third.
+const THIRD: u16 = 340;
+
+#[derive(Clone, Copy, Default)]
+struct Swap {
+    /// How dark it was after its last one.
+    dark: u16,
+    /// The slot from which on another one is fine.
+    free: u32,
+    /// The same after two in a second.
+    calm: u32,
+}
+
+/// Swaps of the large squares.
+#[derive(Default)]
+struct Swaps(Vec<Swap>);
+
+impl Swaps {
+    fn again(&self, i: usize, dark: u16, slot: u64) -> bool {
+        self.0.get(i).is_some_and(|s| s.dark.abs_diff(dark) >= THIRD && slot < s.free as u64)
+    }
+
+    /// Would an eighth of the screen swap a second time in a second? All of it needn't do so at once.
+    fn too_soon(&self, dark: &[u16], slot: u64) -> bool {
+        let lately = |i: usize| self.0.get(i).is_some_and(|s| slot < s.calm as u64);
+        let again = (0..dark.len()).filter(|&i| self.again(i, dark[i], slot)).count();
+        let before = (0..dark.len()).filter(|&i| lately(i) && !self.again(i, dark[i], slot)).count();
+        again > 0 && (again + before) * 8 >= dark.len()
+    }
+
+    fn show(&mut self, dark: &[u16], slot: u64) {
+        if self.0.len() != dark.len() {
+            self.0 = dark.iter().map(|&dark| Swap { dark, ..Swap::default() }).collect();
+        }
+        for (i, &d) in dark.iter().enumerate() {
+            let (again, free) = (self.again(i, d, slot), (slot + SWAP) as u32);
+            let s = &mut self.0[i];
+            if s.dark.abs_diff(d) >= THIRD {
+                *s = Swap { dark: d, free, calm: if again { free } else { s.calm } };
+            }
+        }
+    }
+}
 
 /// Squares of one size.
 #[derive(Default)]
@@ -72,6 +122,7 @@ impl Layer {
 pub struct Calm {
     small: Layer,
     large: Layer,
+    swaps: Swaps,
     /// The slot of the last picture.
     slot: Option<u64>,
 }
@@ -99,11 +150,12 @@ impl Calm {
         for (i, d) in small.iter().enumerate() {
             large[i / across / 4 * wide + i % across / 4] += d;
         }
-        if self.small.too_much(&small, 32, slots) || self.large.too_much(&large, 100, slots) {
+        if self.small.too_much(&small, 32, slots) || self.large.too_much(&large, 100, slots) || self.swaps.too_soon(&large, slot) {
             return false;
         }
         self.small.show(&small, 32, slots);
         self.large.show(&large, 100, slots);
+        self.swaps.show(&large, slot);
         self.slot = Some(slot);
         true
     }
@@ -142,7 +194,7 @@ mod tests {
         for ms in [20, 50, 100, 150] {
             for part in [1, 2, 3] {
                 let n = shown(ms, &stripes(true, part), &stripes(false, part));
-                assert!(n <= 62, "{ms} ms, 1/{part}: {n}");
+                assert!(n <= 10, "{ms} ms, 1/{part}: {n}");
             }
             for side in [8, 16] {
                 let n = shown(ms, &chess(true, side), &chess(false, side));
@@ -153,8 +205,8 @@ mod tests {
 
     #[test]
     fn slow_changes_and_small_ones_are_free() {
-        assert_eq!(shown(250, &stripes(true, 1), &stripes(false, 1)), 40);
-        assert_eq!(shown(50, &stripes(true, 8), &stripes(false, 8)), 200);
+        assert_eq!(shown(1250, &stripes(true, 1), &stripes(false, 1)), 8);
+        assert_eq!(shown(50, &stripes(true, 16), &stripes(false, 16)), 200);
         // So fine that it looks gray.
         assert_eq!(shown(50, &chess(true, 3), &chess(false, 3)), 200);
     }

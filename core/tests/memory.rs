@@ -10,6 +10,9 @@ use precursor_appkit_core::keys::Key;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
+/// The door's thread has this much, see `src/door.rs`.
+const STACK: usize = 48 * 1024;
+
 struct Count;
 static NOW: AtomicUsize = AtomicUsize::new(0);
 static MOST: AtomicUsize = AtomicUsize::new(0);
@@ -53,7 +56,7 @@ impl<I: Iterator<Item = u8>> life_core::away::Line for Wire<I> {
 fn within(name: &str, before: usize) {
     let most = (MOST.swap(NOW.load(Relaxed), Relaxed) - before) / 1024;
     println!("MEMORY {name}: most {most} KB");
-    assert!(most < 320, "{name}: {most} KB");
+    assert!(most < 300, "{name}: {most} KB");
 }
 
 fn hard(name: &str, side: i32) {
@@ -80,7 +83,7 @@ fn hard(name: &str, side: i32) {
 
 /// One test alone in this file: others would be counted too.
 #[test]
-fn it_never_needs_more_than_320_kb() {
+fn it_never_needs_more_than_300_kb() {
     // Soups far apart: one that just fits the field, one that outgrows it, and one that
     // is too much for everything.
     for (name, side) in [("fits", 9), ("outgrows it", 14), ("too much", 24)] {
@@ -128,7 +131,7 @@ fn it_never_needs_more_than_320_kb() {
     part("gun, far ahead");
     println!("  at {}, {} alive", d.universe.age(), d.universe.population());
     // Its line of gliders as files, and to the door.
-    let goods = d.goods();
+    let goods = d.goods().unwrap();
     println!("  goods {:?}", goods.files.iter().map(|f| (f.0, f.1.len())).collect::<Vec<_>>());
     play(&mut d, "g", 5);
     drop(goods);
@@ -174,18 +177,20 @@ fn it_never_needs_more_than_320_kb() {
         text.shrink_to_fit();
         // Through the door, while the last one is there and is offered.
         play(&mut d, "g", 1);
-        let goods = d.goods();
+        let goods = d.goods().unwrap();
+        let stack = vec![0u8; STACK];
+        play(&mut d, "", 2);
         let head = format!("POST /w HTTP/1.1\r\nContent-Length: {}\r\n\r\n--b\r\nContent: a\r\n\r\n", text.len() + 28);
         let mut wire = Wire(head.into_bytes().into_iter().chain(text.into_bytes()).chain(*b"\r\n--b--\r\n"));
         let came = goods.serve("w", &mut wire);
-        drop((wire, goods));
+        drop((wire, goods, stack));
         let r = match came {
             Some(life_core::away::News::Came(f)) => d.give(f),
             _ => Err("not at the door".into()),
         };
         play(&mut d, "9++++", 150);
         println!("  file {n} of {size}: {r:?}, {:?}, at {}, {} alive, {:?}", d.page, d.universe.age(), d.universe.population(), d.say);
-        d.goods();
+        drop(d.goods());
         assert!(r.is_ok(), "{r:?}");
         part("a large file");
         play(&mut d, "<<<<s\r", 30);

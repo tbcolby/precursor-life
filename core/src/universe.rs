@@ -17,6 +17,8 @@ use crate::watch::{Outcome, Watch};
 /// Tiles of the field and nodes of the quadtree: 117 and 134 KB, never both at once.
 pub const TILES: usize = 400;
 pub const NODES: usize = 9_000;
+/// Nodes while it rests: 42 KB.
+const RESTING: usize = 3_000;
 /// Blocks that are handed from one to the other at most.
 const BLOCKS: usize = crate::rle::MOST;
 /// The past may take this much memory.
@@ -277,6 +279,17 @@ impl Universe {
     /// Give back the memory of the past. The way back then starts at generation 0.
     pub fn forget(&mut self) { self.past = Vec::new(); }
 
+    /// Take as little memory as it can, until it goes on: only what is there now, in a
+    /// quadtree. False if that is still a lot.
+    pub fn rest(&mut self) -> bool {
+        self.forget();
+        let ok = self.use_hash();
+        match &mut self.space {
+            Some(Space::Hash(h)) => ok && h.shrink(RESTING),
+            _ => false,
+        }
+    }
+
     /// See [`Field::each`] and [`Hash::each`].
     pub fn each_tile(&self, f: impl FnMut(i64, i64, &[u32; 32])) -> bool {
         if let Some(Space::Field(s)) = &self.space {
@@ -405,6 +418,9 @@ impl Universe {
         if self.is_empty() {
             self.age = to;
             return Went::There;
+        }
+        if let Some(Space::Hash(h)) = &mut self.space {
+            h.grow(NODES);
         }
         // Been there: a snapshot saves the way.
         if let Some(i) = self.past.iter().rposition(|p| p.0 > self.age && p.0 <= to) {

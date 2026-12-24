@@ -490,7 +490,7 @@ fn a_file_opens_runs_and_is_kept() {
     // The film's giant as a file, far more than blocks could hold.
     let mut film = desk(&Mem::default());
     keys(&mut film, "\r ");
-    let goods = film.goods();
+    let goods = film.goods().unwrap();
     let kinds: Vec<_> = goods.files.iter().map(|f| f.0).collect();
     assert_eq!(kinds, [life_core::files::Kind::Macrocell]);
     d.give(goods.files[0].1.clone().into_bytes()).unwrap();
@@ -528,7 +528,7 @@ fn what_goes_out_comes_in() {
     let p = d.universe.pack().unwrap();
     keys(&mut d, "g");
     assert_eq!(d.page, Page::Door);
-    let goods = d.goods();
+    let goods = d.goods().unwrap();
     assert_eq!((goods.name.as_str(), goods.files.len()), ("R-pentomino", 3));
     // The universe is still what it was.
     assert_eq!((d.universe.age(), d.universe.pack().unwrap()), (100, p.clone()));
@@ -539,7 +539,7 @@ fn what_goes_out_comes_in() {
     keys(&mut w, "/r-pent\rww >");
     let mut now = 0;
     arrive(&mut w, &mut now, 1000);
-    w.goods();
+    w.goods().unwrap();
     keys(&mut w, ">>");
     arrive(&mut w, &mut now, 1000);
     let mut v = desk(&Mem::default());
@@ -645,6 +645,53 @@ fn random_keys_2() { mash(32, ALL, 40) }
 fn random_keys_4() { mash(34, "/mMsgE\r\r\r unat5 \u{11}\u{12}\u{8}\u{8}\u{8}\u{14}\u{14}\u{14}\u{2190}\u{2191}\u{2192}\u{2193}+9?l", 10) }
 #[test]
 fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0l+\u{8}\u{2192}", 3) }
+
+/// Sixty presses, sixteen a second, of whatever repaints a lot: a large part of the
+/// screen changes from light to dark, or back, once a second at most, and in the end
+/// it shows what was wanted last.
+#[test]
+fn quick_presses_do_not_swap_the_screen() {
+    let field = Pack::from_cells((0..90_000).filter(|i| i % 7 < 5).map(|i| (i % 300, i / 300)));
+    let file = life_core::rle::drawing(&field, life_core::rle::BOARD);
+    for (first, presses) in [("", "n"), ("\r", "n"), ("\r", "r"), ("", "\r\u{8}"), ("", "m\u{8}"), ("n", "m\u{8}"), ("n", "?\u{8}"), ("n", "\u{2190}\r\u{8}\u{2192}"), ("\u{2190}", "\r\u{8}"), ("\u{2190}\r", "zxf"), ("\u{2190}\r", "e\u{14}n"), ("\u{2190}\r", "rwn"), ("m", "\u{2193}")] {
+        for odd in [0, 1] {
+            let m = with(&[("drawing", file.as_bytes())]);
+            let mut d = desk(&m);
+            let mut g = Glass::new(screens::WIDE, 503);
+            keys(&mut d, first);
+            // Of squares of 28 dots, how dark each was when it last swapped, and when.
+            let (mut dark, mut swaps): (Vec<i32>, Vec<(u64, usize)>) = (Vec::new(), Vec::new());
+            let mut now = 0;
+            for n in 0..200 {
+                now += 62;
+                d.clock(now);
+                if n < 60 + odd {
+                    d.on_key(Key::from_char(presses.chars().nth(n % presses.chars().count()).unwrap()).unwrap());
+                } else {
+                    d.tick();
+                }
+                g.show(now, |p| screens::draw(&mut d, p), |_, _| ());
+                let is: Vec<i32> = (0..17 * 12).map(|k| (0..784).filter(|i| g.shown().get(k % 12 * 28 + i % 28, k / 12 * 28 + i / 28)).count() as i32).collect();
+                if dark.is_empty() {
+                    dark = is.clone();
+                }
+                let swapped = is.iter().zip(&mut dark).filter(|(a, b)| (**a - **b).abs() > 392).map(|(a, b)| *b = *a).count();
+                swaps.push((now, swapped));
+            }
+            let worst = swaps.iter().map(|(t, _)| swaps.iter().filter(|(u, _)| u >= t && *u < t + 1000).map(|s| s.1).sum::<usize>()).max().unwrap();
+            println!("SWAP {first:?} {presses:?}: {}% of the screen in the worst second", worst * 100 / (17 * 12));
+            assert!(worst <= 17 * 12 * 5 / 4, "{first:?} {presses:?}: {worst}");
+            // What was wanted last shows, at the latest when a second is over.
+            let mut p = Picture::new(screens::WIDE, 503);
+            let there = (0..20).any(|i| {
+                g.show(now + 62 * i, |p| screens::draw(&mut d, p), |_, _| ());
+                !g.late()
+            });
+            screens::draw(&mut d, &mut p);
+            assert!(there && *g.shown() == p, "{first:?} {presses:?}");
+        }
+    }
+}
 
 /// Blinkers side by side, all in step, as fast as it goes.
 #[test]
