@@ -55,6 +55,9 @@ pub struct Kind {
 const EDGE: u64 = 1;
 
 impl Kind {
+    /// The same for all turns and moments.
+    pub fn id(&self) -> u64 { self.id }
+
     /// It touches the edge of its world: there it does other things than alone.
     pub fn at_the_edge(&self) -> bool { self.id == EDGE }
 }

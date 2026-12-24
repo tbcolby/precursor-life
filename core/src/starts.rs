@@ -10,6 +10,7 @@ use crate::hash::{Hash, Stop};
 use crate::library;
 use crate::pack::Pack;
 use crate::patterns::{Pattern, PATTERNS};
+use crate::puzzles::PUZZLES;
 use crate::rle::{Board, BOARD};
 use crate::rule::{Rule, LIFE};
 use crate::worlds;
@@ -40,6 +41,8 @@ pub enum Start {
     /// Logic made of gliders: one of [`machines::BUILT`], or the one after them: yours.
     /// The seed says which switches are on.
     Wired(usize, Rc<Machine>),
+    /// A puzzle, and all its cells with yours. See [`puzzles`](crate::puzzles).
+    Puzzle(usize, Pack),
 }
 
 impl Start {
@@ -55,6 +58,7 @@ impl Start {
             Start::World(i) => worlds::get(*i).map_or("", |w| w.name),
             Start::Own(_) => "Your own rule",
             Start::Wired(i, _) => machines::BUILT.get(*i).map_or("Your own machine", |m| m.name),
+            Start::Puzzle(i, _) => PUZZLES.get(*i).map_or("", |p| p.name),
         }
     }
 
@@ -70,6 +74,7 @@ impl Start {
             Start::World(i) => worlds::get(*i).map_or("", |w| w.about.trim_end_matches('.')),
             Start::Own(_) => "nobody may have seen this before",
             Start::Wired(i, _) => machines::BUILT.get(*i).map_or("wired by you", |m| m.about),
+            Start::Puzzle(..) => "your try",
         }
     }
 
@@ -90,7 +95,7 @@ impl Start {
         match self {
             Start::Film => pattern(&PATTERNS[3]).moved(mid.0, mid.1),
             Start::Pattern(i) => pattern(&PATTERNS[*i]).moved(mid.0, mid.1),
-            Start::Drawing(p, _) | Start::Mine(_, What::Cells(p, _)) => p.clone(),
+            Start::Drawing(p, _) | Start::Mine(_, What::Cells(p, _)) | Start::Puzzle(_, p) => p.clone(),
             Start::Mine(..) => Pack::default(),
             Start::Famous(i) => library::get(*i).map(|m| m.pack().moved(mid.0, mid.1)).unwrap_or_default(),
             Start::Soup => {

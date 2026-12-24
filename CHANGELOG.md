@@ -1,5 +1,12 @@
 # Changes
 
+## 0.9.0: Puzzles and hunts
+
+- **Twelve puzzles.** Press `Q`. A dotted frame, a few cells to put in it, and something to bring about: four that stand still, one straw too many, stop the glider, turn it, dam the stream of a gun, make seven cells last for 5,000 generations. `F1` runs it, and it is judged by what happens: a solution nobody thought of counts. `H` gives a hint, and after that `S` shows one way, which doesn't count as yours. Your cells and the fewest you needed are kept.
+- **The hunt.** Press `H` and leave the device on the table. It makes small random boards, most of them the same on both sides, runs each until it settles and puts what is left under the microscope. What beats or flies is kept with its period and how often it was seen. `↑` `↓` go through the finds, Enter takes one out alone. What the library doesn't have is called "No name here": somebody may know it all the same.
+- A hundred boards bring a pulsar as a rule. On a Mac, 40,000 of them brought 26 kinds, eleven of those without a name here, one with a period of 4. In the emulator, at one instruction a cycle, it was six boards a second, about 20,000 in an hour. The real device will be slower.
+- Everything from 0.1 to 0.8 opens.
+
 ## 0.8.0: Machines
 
 - **Logic made of gliders.** Press `K`. A gun is a stream of gliders, and a stream is a 1. Where two streams cross, both are gone. That is all there is, and it is enough: a clock, NOT, NOR, OR, AND, XOR, a half adder, and an adder of 27 guns that works out 1 + 1 + 1. `A` `B` `C` turn the switches while it runs, a lamp says 1 or 0, and the line below says how long the news still flies. The adder needs up to 1,860 generations for an answer: 19 seconds at speed 9, in an emulator at one instruction a cycle.

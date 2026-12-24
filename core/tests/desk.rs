@@ -126,6 +126,11 @@ fn keep_the_saves_of_this_version() {
     keys(&mut d, &format!("p{UP}{LEFT}{LEFT}"));
     // An AND of your own, with a gun more.
     keys(&mut d, &format!("{}k{DOWN}{DOWN}{DOWN}{DOWN}e{}g", BACK.to_string().repeat(9), UP.to_string().repeat(6)));
+    // A puzzle solved, and a minute of the hunt.
+    keys(&mut d, &format!("{}h", BACK.to_string().repeat(9)));
+    (0..900).for_each(|_| _ = d.tick());
+    keys(&mut d, &format!("{BACK}q\r\r{RIGHT}\r{DOWN}\r{LEFT}\r\u{11}"));
+    (0..60).for_each(|_| _ = d.tick());
     let to = format!("tests/saves/{}", env!("CARGO_PKG_VERSION"));
     std::fs::create_dir_all(&to).unwrap();
     m.all.borrow().iter().for_each(|(k, b)| std::fs::write(format!("{to}/{k}"), b).unwrap());
@@ -147,6 +152,7 @@ fn everything_kept_by_later_ones_opens() {
         (kept!("0.5.0", "best"), kept!("0.5.0", "drawing"), kept!("0.5.0", "looks"), kept!("0.5.0", "cells.txt")),
         (kept!("0.7.0", "best"), kept!("0.7.0", "drawing"), kept!("0.7.0", "looks"), kept!("0.7.0", "cells.txt")),
         (kept!("0.8.0", "best"), kept!("0.8.0", "drawing"), kept!("0.8.0", "looks"), kept!("0.8.0", "cells.txt")),
+        (kept!("0.9.0", "best"), kept!("0.9.0", "drawing"), kept!("0.9.0", "looks"), kept!("0.9.0", "cells.txt")),
         (kept!("0.6.0", "best"), kept!("0.6.0", "drawing"), kept!("0.6.0", "looks"), kept!("0.6.0", "cells.txt")),
     ] {
         let d = desk(&with(&[("best", best), ("drawing", drawing), ("looks", looks)]));
@@ -192,12 +198,13 @@ fn the_rules_of_earlier_ones_open() {
     rules_open(&files!("0.6.0"));
     rules_open(&files!("0.7.0"));
     rules_open(&files!("0.8.0"));
+    rules_open(&files!("0.9.0"));
 }
 
 /// From 0.7 on there is how you like the sound.
 #[test]
 fn the_sound_of_earlier_ones_opens() {
-    for sound in [&include_bytes!("saves/0.7.0/sound")[..], include_bytes!("saves/0.8.0/sound")] {
+    for sound in [&include_bytes!("saves/0.7.0/sound")[..], include_bytes!("saves/0.8.0/sound"), include_bytes!("saves/0.9.0/sound")] {
         let d = desk(&with(&[("sound", sound)]));
         assert_eq!((d.loud, d.sound.volume, d.sound.tempo), (false, 4, 2));
     }
@@ -206,12 +213,27 @@ fn the_sound_of_earlier_ones_opens() {
 /// From 0.8 on there is a machine you wired.
 #[test]
 fn the_machines_of_earlier_ones_open() {
-    let machine = &include_bytes!("saves/0.8.0/machine")[..];
-    let mut d = desk(&with(&[("machine", machine)]));
-    assert_eq!(d.wires.parts.len(), 7);
-    assert_eq!(d.wires.text().as_bytes(), machine);
-    keys(&mut d, &format!("k{UP}\r"));
-    assert_eq!((d.page, d.start.name(), d.machine().unwrap().parts.len()), (Page::Run, "Your own machine", 7));
+    for machine in [&include_bytes!("saves/0.8.0/machine")[..], include_bytes!("saves/0.9.0/machine")] {
+        let mut d = desk(&with(&[("machine", machine)]));
+        assert_eq!(d.wires.parts.len(), 7);
+        assert_eq!(d.wires.text().as_bytes(), machine);
+        keys(&mut d, &format!("k{UP}\r"));
+        assert_eq!((d.page, d.start.name(), d.machine().unwrap().parts.len()), (Page::Run, "Your own machine", 7));
+    }
+}
+
+/// From 0.9 on there are puzzles you solved, and what the hunt found.
+#[test]
+fn the_finds_of_earlier_ones_open() {
+    let mut d = desk(&with(&[("puzzles", include_bytes!("saves/0.9.0/puzzles")), ("hunt", include_bytes!("saves/0.9.0/hunt"))]));
+    assert_eq!((d.puzzling.solved(), d.puzzling.tried(0).map(|t| t.cells)), (1, Some(4)));
+    let (boards, kinds) = (d.hunting.bag.boards, d.hunting.bag.finds.len());
+    assert!(boards > 500 && kinds >= 4, "{boards} {kinds}");
+    keys(&mut d, "q\r");
+    assert_eq!(d.puzzling.mine.len(), 4);
+    keys(&mut d, &format!("{BACK}{BACK}h{DOWN}"));
+    assert_eq!((d.page, d.hunting.at), (Page::Hunt, 1));
+    assert!(d.universe.population() > 0);
 }
 
 fn rules_open(files: &[(&str, &[u8])]) {
@@ -840,7 +862,7 @@ fn mash(part: u64, letters: &str, gap: u32) {
     let mut paper = Picture::new(screens::WIDE, 503);
     let mut judge = Judge::default();
     let (mut now, mut held, mut shown, mut most, mut left) = (0u64, 0, 0, 0, 0);
-    let mut pages = [0; 16];
+    let mut pages = [0; 24];
     for n in 0..12_000 {
         d.clock(now);
         if dice.roll(gap) == 0 {
@@ -891,6 +913,9 @@ fn random_keys_5() { mash(35, "iIiiii\r\r9 Ezxfnww\u{8}\u{8}\u{2190}\u{2191}\u{2
 fn random_keys_6() { mash(36, "uuu\r\r\r\r 012345678eEw 9frn\u{8}\u{8}\u{2190}\u{2190}\u{2191}\u{2191}\u{2191}\u{2192}\u{2193}\u{2193}\u{2193}+>,i\u{11}", 8) }
 #[test]
 fn random_keys_7() { mash(37, "pppp\r\r\r  ud9wi\u{8}\u{8}\u{2190}\u{2191}\u{2192}\u{2192}\u{2193}\u{2193}+-?rl", 9) }
+#[test]
+fn random_keys_8() { mash(38, "qqqhhh\r\r\r  9lrcsS\u{11}\u{11}wi\u{8}\u{8}\u{8}\u{2190}\u{2191}\u{2192}\u{2192}\u{2193}\u{2193}+-?p,", 9) }
+
 #[test]
 fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0l+\u{8}\u{2192}", 3) }
 

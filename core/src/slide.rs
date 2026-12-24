@@ -61,6 +61,12 @@ impl Slide {
         })
     }
 
+    /// A number that is the same only if all cells are, as good as surely.
+    pub fn mark(&self) -> u64 {
+        let all = self.now[self.from..self.to].iter().enumerate().flat_map(|(y, r)| r.iter().map(move |w| (y, *w)));
+        all.fold(self.from as u64, |m, (y, w)| (m.rotate_left(5) ^ w as u64 ^ (y as u64) << 40).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+    }
+
     pub fn population(&self) -> u32 { self.now[self.from..self.to].iter().flatten().map(|w| w.count_ones()).sum() }
 
     /// A cell in which this isn't both of these together.

@@ -5,7 +5,9 @@ use crate::best::CHALLENGE_CELLS;
 use crate::census::Kind;
 use crate::machines::{Does, Part, BUILT, FAR, INPUTS, PARTS, STEP};
 use crate::desk::{Desk, Page, Pick, Shelf, With, FILM, LIST, ROWS, SKY};
+use crate::hunt::Find;
 use crate::library;
+use crate::puzzles::PUZZLES;
 use crate::universe::Gait;
 use crate::patterns::PATTERNS;
 use crate::pack::Bounds;
@@ -43,7 +45,7 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     let (w, h) = p.size();
     p.fill(area(0, SKY, w, h - SKY), Ink::Light);
     p.fill(area(0, SKY, w, 1), Ink::Dark);
-    if d.page == Page::Draw {
+    if matches!(d.page, Page::Draw | Page::Place) {
         cursor(p, d);
     }
     if d.page == Page::Scope {
@@ -52,6 +54,7 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     if d.machine().is_some() {
         labels(p, d);
     }
+    puzzle_frame(p, d);
     ruler(p, d);
     match d.page {
         Page::Show => show(d, p),
@@ -81,6 +84,9 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
             built(d, p);
         }
         Page::Bench => bench(d, p),
+        Page::Puzzles => puzzles(d, p),
+        Page::Place => place(d, p),
+        Page::Hunt => hunt(d, p),
         Page::Draw | Page::Keys => editor(d, p),
     }
     if d.night {
@@ -184,6 +190,12 @@ fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
             if to < from { format!("Going back to {} ...", commas(to)) } else { format!("Going on to {} ...", commas(to)) }
         }
         _ if d.machine().is_some() && !d.universe.is_empty() => answer(d),
+        _ if d.trial().is_some() => match (&d.puzzling.verdict, d.trial()) {
+            (Some(Ok(())), _) if d.puzzling.help == 2 => "So it goes. Now find another way.".into(),
+            (Some(Ok(())), _) => format!("Solved, with {} cell{}.", d.puzzling.mine.len(), if d.puzzling.mine.len() == 1 { "" } else { "s" }),
+            (Some(Err(why)), _) => why.clone(),
+            (None, z) => z.map_or("", |z| z.goal).into(),
+        },
         (_, Some(o)) if d.universe.seen_whole() => if d.rule == LIFE { o.text() } else { o.careful() },
         _ if d.flashes() && !d.paused => if d.rate().0 == 2 { "It would flash: every second generation shows.".into() } else { "It would flash: some pictures are left out.".into() },
         _ if d.in_strips() && !d.paused => "A lot at once: the picture changes in strips.".into(),
@@ -194,12 +206,17 @@ fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
             if Picture::width(&s, Face::Bold) > RIGHT - LEFT || d.start.name() == rule_name(d.rule) { called_rule(d.rule) } else { s }
         }
         _ => {
-            let s = format!("{}: {}", d.start.name(), d.start.about());
+            let about = if d.from_the_hunt() { "brought by the hunt" } else { d.start.about() };
+            let s = format!("{}: {about}", d.start.name());
             // The library has said the rest already.
             if matches!(d.start, Start::Famous(_)) || Picture::width(&s, Face::Bold) > RIGHT - LEFT { d.start.name().into() } else { s }
         }
     };
     let mut x = LEFT;
+    if d.say.is_none() && d.trial().is_some() && d.puzzling.verdict == Some(Ok(())) && d.puzzling.help < 2 {
+        star(p, x, y - 1);
+        x += 15;
+    }
     if d.record && d.universe.outcome().is_some() && d.say.is_none() {
         star(p, x, y - 1);
         x = p.text(x + 15, y, Face::Bold, Ink::Dark, "Record! ");
@@ -207,6 +224,9 @@ fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     p.text(x, y, Face::Bold, Ink::Dark, &news);
     if d.progress().is_some() {
         hints(p, &gait(d.universe.gait()), "Any key stops.");
+    } else if d.trial().is_some() {
+        let a = if d.puzzling.verdict.is_some() { "Backspace change it   R again   Space let it go on" } else { "Space stop   + - speed   Backspace change it" };
+        hints(p, a, "Z X closer, farther   F all   ? all keys");
     } else if let Some(m) = d.machine() {
         let switches = ["", "A turns the switch   ", "", "A B turn the switches   "].get(m.inputs() as usize).copied().unwrap_or("A B C turn the switches   ");
         hints(p, &format!("{switches}Space {}   + - speed", if d.paused { "go" } else { "stop" }), "E take it apart   Z X closer, farther   F all   Backspace back");
@@ -577,27 +597,111 @@ fn answer<S: Shelf>(d: &Desk<S>) -> String {
     }
 }
 
-/// The list of machines.
-fn machines<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+/// A list above the sky: what it is called, something at the right, and its rows.
+fn table(p: &mut Picture, night: bool, title: &str, right: &str, rows: impl Iterator<Item = (String, String)>, at: usize, n: usize) {
     let top = area(0, 0, WIDE, LIST);
     p.fill(top, Ink::Light);
     p.fill(area(0, LIST - 1, WIDE, 1), Ink::Dark);
     p.fill(area(0, 23, WIDE, 1), Ink::Dark);
-    p.text(LEFT, 7, Face::Bold, Ink::Dark, "Machines made of gliders");
-    let from = d.wired_at.saturating_sub(ROWS - 1);
-    let own = if d.wires.parts.is_empty() { "nothing yet".into() } else { format!("{} parts", d.wires.parts.len()) };
-    let all = BUILT.iter().map(|b| (b.name, b.about.to_string())).chain([("Your own machine", own)]);
-    for (i, (name, about)) in all.enumerate().skip(from).take(ROWS) {
+    p.text(LEFT, 7, Face::Bold, Ink::Dark, title);
+    p.right(RIGHT, 8, Face::Small, Ink::Dark, right);
+    let from = at.saturating_sub(ROWS / 2).min(n.saturating_sub(ROWS));
+    for (i, (name, about)) in rows.enumerate().skip(from).take(ROWS) {
         let y = 25 + (i - from) as i32 * 15;
-        p.text(LEFT, y + 1, if i == d.wired_at { Face::Bold } else { Face::Small }, Ink::Dark, name);
+        p.text(LEFT, y + 1, if i == at { Face::Bold } else { Face::Small }, Ink::Dark, &name);
         p.right(RIGHT, y + 1, Face::Small, Ink::Dark, &about);
-        if i == d.wired_at {
+        if i == at {
             p.fill(area(0, y - 1, WIDE, 15), Ink::Flip);
         }
     }
-    if d.night {
+    if night {
         p.fill(top, Ink::Flip);
     }
+}
+
+/// The list of machines.
+fn machines<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let own = if d.wires.parts.is_empty() { "nothing yet".into() } else { format!("{} parts", d.wires.parts.len()) };
+    let all = BUILT.iter().map(|b| (b.name.to_string(), b.about.to_string())).chain([("Your own machine".into(), own)]);
+    table(p, d.night, "Machines made of gliders", "", all, d.wired_at, BUILT.len() + 1);
+}
+
+/// The frame for your cells.
+fn puzzle_frame<S: Shelf>(p: &mut Picture, d: &Desk<S>) {
+    let Some(a) = d.trial().and_then(|t| d.eye.around(WIDE, SKY, &t.frame())) else { return };
+    let ink = if d.night { Ink::Light } else { Ink::Dark };
+    // Dots, so that it isn't taken for cells.
+    for (x0, y0, x1, y1) in [(a.x0 - 3, a.y0 - 3, a.x1 + 3, a.y0 - 2), (a.x0 - 3, a.y1 + 2, a.x1 + 3, a.y1 + 3), (a.x0 - 3, a.y0 - 3, a.x0 - 2, a.y1 + 3), (a.x1 + 2, a.y0 - 3, a.x1 + 3, a.y1 + 3)] {
+        for y in (y0..y1).step_by(4).filter(|y| *y < SKY) {
+            for x in (x0..x1).step_by(4) {
+                p.fill(area(x, y, 2, 1), ink);
+            }
+        }
+    }
+}
+
+fn puzzles<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let all = PUZZLES.iter().enumerate().map(|(i, z)| {
+        let up_to = if z.most == 1 { "one cell".into() } else { format!("{} cells", z.most) };
+        let how = match d.puzzling.tried(i).map_or(0, |t| t.cells) {
+            0 => up_to,
+            n if (n as usize) < z.most => format!("solved with {n} of {up_to}"),
+            _ => "solved".into(),
+        };
+        (format!("{}. {}", i + 1, z.name), how)
+    });
+    let done = d.puzzling.solved();
+    table(p, d.night, "Puzzles", &format!("{done} of {} solved", PUZZLES.len()), all, d.puzzling.at, PUZZLES.len());
+    let z = d.puzzling.puzzle();
+    p.text(LEFT, SKY + 5, Face::Big, Ink::Dark, z.name);
+    p.text(LEFT, SKY + 27, Face::Bold, Ink::Dark, z.goal);
+    let how = if z.most == 1 { "One cell is yours to put, inside the dotted frame.".into() } else { format!("Up to {} cells are yours to put, inside the dotted frame.", z.most) };
+    p.text(LEFT, SKY + 40, Face::Small, Ink::Dark, &how);
+    hints(p, "\u{2191} \u{2193} choose   Enter try it", "Backspace back");
+}
+
+/// Your cells in a puzzle.
+fn place<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let z = d.puzzling.puzzle();
+    p.text(LEFT, SKY + 6, Face::Bold, Ink::Dark, z.goal);
+    let n = d.puzzling.mine.len();
+    let x = p.text(LEFT, SKY + 22, Face::Big, Ink::Dark, &n.to_string());
+    p.text(x + 7, SKY + 28, Face::Small, Ink::Dark, &format!("of {} cell{} used", z.most, if z.most == 1 { "" } else { "s" }));
+    let (x, y) = d.cursor;
+    p.right(RIGHT, SKY + 28, Face::Small, Ink::Dark, &format!("If you run it, this one {}.", fate(d, x, y)));
+    if let Some((s, _)) = &d.say {
+        p.text(LEFT, SKY + 46, Face::Bold, Ink::Dark, s);
+    }
+    let help = if d.puzzling.help == 0 { "H a hint" } else { "S show me one way" };
+    hints(p, "arrows move   Enter put a cell, or take it away", &format!("F1 run it   {help}   C clear   Backspace back"));
+}
+
+/// The hunt, and what it has brought.
+fn hunt<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let bag = &d.hunting.bag;
+    let named = |f: &Find| f.name().and_then(library::get).map(|m| m.name);
+    let rows = bag.finds.iter().map(|f| (named(f).unwrap_or("No name here").to_string(), format!("{}   {} seen", f.fact().short(), commas(f.count as u64))));
+    let boards = format!("board {}", commas(bag.boards));
+    table(p, d.night, "The hunt", &boards, [("On the table now".into(), String::new())].into_iter().chain(rows), d.hunting.at, bag.finds.len() + 1);
+    let new = bag.finds.iter().filter(|f| f.name().is_none()).count();
+    let (title, bold, a, b) = match d.hunting.at.checked_sub(1).and_then(|i| bag.finds.get(i)) {
+        Some(f) => (
+            named(f).unwrap_or("No name here"),
+            f.fact().text(),
+            format!("Seen {}, first on board {}.", if f.count == 1 { "once".into() } else { format!("{} times", commas(f.count as u64)) }, commas(f.first)),
+            if f.name().is_none() { "Not in this library. Somebody may know it all the same." } else { "" },
+        ),
+        None => {
+            let n = bag.finds.len();
+            let kinds = if n == 0 { "Nothing yet. A minute is enough for a start.".into() } else { format!("{n} kind{} so far, {new} without a name here.", if n == 1 { "" } else { "s" }) };
+            ("The hunt", kinds, "Small random boards, each of them run until it settles.".into(), "What beats or flies is kept. Leave it on the table: it goes on.")
+        }
+    };
+    p.text(LEFT, SKY + 5, Face::Big, Ink::Dark, title);
+    p.text(LEFT, SKY + 27, Face::Bold, Ink::Dark, d.say.as_ref().map_or(&bold, |s| &s.0));
+    p.text(LEFT, SKY + 40, Face::Small, Ink::Dark, &a);
+    p.text(LEFT, SKY + 52, Face::Small, Ink::Dark, b);
+    hints(p, "\u{2191} \u{2193} what it found   Enter take it out alone", "Backspace stops the hunt. All it found is kept.");
 }
 
 /// The chosen machine, in words.
@@ -773,7 +877,7 @@ fn show<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         if i == d.choice as i32 { p.disc(x, y, 3, Ink::Dark) } else { p.fill(area(x, y, 2, 2), Ink::Dark) }
     }
     let a = if blank { "Enter draw" } else { "Enter watch it closely" };
-    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw{}", if d.start_is_blank() { "" } else { "   P with sound" }), "M library   K machines   U other rules   ? all keys");
+    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw{}", if d.start_is_blank() { "" } else { "   P with sound" }), "Q puzzles   H hunt   M library   K machines   ? all keys");
     // The film has captions.
     if d.start == Start::Film {
         let text = match FILM.scene(d.shown).2 {
@@ -787,18 +891,23 @@ fn show<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     }
 }
 
-/// The page for drawing: what will happen to the cell under the cursor.
-fn editor<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
-    let (x, y) = d.cursor;
+/// What will happen to a cell.
+fn fate<S: Shelf>(d: &Desk<S>, x: i32, y: i32) -> &'static str {
     let (alive, n) = (d.universe.get(x as i64, y as i64), d.neighbors(x, y));
-    let fate = match (alive, d.rule.next(alive, n)) {
+    match (alive, d.rule.next(alive, n)) {
         _ if d.universe.fades(x as i64, y as i64) => "is fading",
         (true, true) => "lives on",
         (true, false) if d.rule.kinds > 2 => "will fade",
         (true, false) => "will die",
         (false, true) => "will be born",
         (false, false) => "stays empty",
-    };
+    }
+}
+
+/// The page for drawing: what will happen to the cell under the cursor.
+fn editor<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
+    let (x, y) = d.cursor;
+    let (n, fate) = (d.neighbors(x, y), fate(d, x, y));
     let count = d.universe.population();
     p.text(LEFT, SKY + 8, Face::Big, Ink::Dark, &commas(count));
     let x = LEFT + Picture::width(&commas(count), Face::Big) + 8;
@@ -851,6 +960,8 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
     ("World", &[
         ("U", "other rules, and make your own"),
         ("K", "machines made of gliders: logic, and an adder"),
+        ("Q", "puzzles"),
+        ("H", "the hunt: it looks for things that beat"),
         ("W", "edges: none, touching, walls, ring, twisted"),
         ("E", "draw"),
         ("I", "the microscope: what is on the board?"),
@@ -877,7 +988,7 @@ fn keys(p: &mut Picture) {
         for (k, what) in keys {
             p.text(LEFT + 8, y, Face::Bold, Ink::Dark, k);
             p.text(LEFT + 88, y, Face::Small, Ink::Dark, what);
-            y += 14;
+            y += 13;
         }
         y += 6;
     }

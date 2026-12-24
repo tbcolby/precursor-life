@@ -1,0 +1,8 @@
+life machine 1
+NW 2 2 gun
+NW -1 -1 lamp
+NE 0 2 not A
+NE 2 0 eater
+SW 1 -1 not B
+SW -1 1 eater
+SE 2 -4 gun

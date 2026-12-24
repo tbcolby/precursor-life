@@ -133,7 +133,7 @@ fn with_sound() {
     part("giant, fast, with sound");
     heard(&mut d, "\r\u{8}", 1500);
     part("opening, with sound");
-    for (what, keys) in [("gun", "m\u{8}\u{8}\u{2190}\u{2192}\u{2192}\u{2192}\u{2192}\rp9+++++"), ("rules", "\u{8}\u{8}u\u{2193}\r9"), ("fading", "\u{8}\u{2193}\u{2193}\u{2193}\r9"), ("machines", "\u{8}\u{8}m\u{2193}\u{2193}\u{2193}\r9"), ("adder", "\u{8}\u{8}\u{8}k\u{2191}\u{2191}\r9abc"), ("microscope", "\u{8}\u{8}\u{8}\u{8}\u{8}\u{2192}\u{2192}\ri"), ("drawing", "\u{8}e12345\u{11}9"), ("a crowd", "\u{8}\u{8}\u{8}\u{8}")] {
+    for (what, keys) in [("gun", "m\u{8}\u{8}\u{2190}\u{2192}\u{2192}\u{2192}\u{2192}\rp9+++++"), ("rules", "\u{8}\u{8}u\u{2193}\r9"), ("fading", "\u{8}\u{2193}\u{2193}\u{2193}\r9"), ("machines", "\u{8}\u{8}m\u{2193}\u{2193}\u{2193}\r9"), ("adder", "\u{8}\u{8}\u{8}k\u{2191}\u{2191}\r9abc"), ("microscope", "\u{8}\u{8}\u{8}\u{8}\u{8}\u{2192}\u{2192}\ri"), ("drawing", "\u{8}e12345\u{11}9"), ("hunt", "\u{8}\u{8}\u{8}\u{8}2h"), ("puzzle", "\u{8}q\u{2191}\r\rhs\u{11}"), ("a crowd", "\u{8}\u{8}\u{8}\u{8}")] {
         heard(&mut d, keys, 600);
         println!("  {what}: {:?} {} at {}, loud {}, {:?}", d.page, d.start.name(), d.universe.age(), d.loud, d.say);
         part(&format!("{what}, with sound"));

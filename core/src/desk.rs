@@ -41,6 +41,9 @@ const MACHINE: &str = "machine";
 const MINE: &str = "mine";
 const TOO_BIG: &str = "That is too big for the memory here.";
 
+/// Puzzles and the hunt.
+mod play;
+
 /// The sky's height in dots; what is below it is the panel.
 pub const SKY: i32 = 412;
 /// What W goes through, after no edges at all.
@@ -174,6 +177,12 @@ pub enum Page {
     Machines,
     /// Take one apart, or wire your own.
     Bench,
+    /// Something to solve.
+    Puzzles,
+    /// Your cells for it.
+    Place,
+    /// Looking for things that beat.
+    Hunt,
 }
 
 /// What a rule on that page begins with.
@@ -361,6 +370,8 @@ pub struct Desk<S: Shelf> {
     pub hand: (i32, i32),
     pub way: Way,
     wires_before: Vec<Machine>,
+    pub puzzling: play::Puzzling,
+    pub hunting: play::Hunting,
 }
 
 impl<S: Shelf> Desk<S> {
@@ -393,6 +404,7 @@ impl<S: Shelf> Desk<S> {
             },
             Err(Refused) => (Mine::default(), false),
         };
+        let (puzzling, hunting) = (play::Puzzling::load(&shelf), play::Hunting::load(&shelf));
         let looks = shelf.read(LOOKS).ok().flatten().and_then(|b| serde_json::from_slice::<Looks>(&b).ok());
         let mut d = Self {
             shelf,
@@ -476,6 +488,8 @@ impl<S: Shelf> Desk<S> {
             hand: (0, 0),
             way: Way::Se,
             wires_before: Vec::new(),
+            puzzling,
+            hunting,
         };
         match d.shelf.read(RULE) {
             Ok(None) => {}
@@ -530,9 +544,9 @@ impl<S: Shelf> Desk<S> {
     pub fn playing(&self) -> bool {
         match self.page {
             Page::Show | Page::Library | Page::Rules | Page::Make | Page::Machines => self.quiet < REST,
-            Page::Sound => true,
+            Page::Sound | Page::Hunt => true,
             Page::Run => self.goal.is_some() || (!self.paused && !self.stuck) || self.say.is_some(),
-            Page::Draw | Page::Bench => self.say.is_some(),
+            Page::Draw | Page::Bench | Page::Puzzles | Page::Place => self.say.is_some(),
             Page::Keys | Page::Leap | Page::Name => false,
             // Somebody may be at the door.
             Page::Door => true,
@@ -647,6 +661,7 @@ impl<S: Shelf> Desk<S> {
                 }
                 self.work();
             }
+            Page::Hunt => self.hunt(),
             Page::Scope => {
                 if self.census.as_mut().is_some_and(|c| !c.done && c.work(SLICE)) {
                     self.see_kind();
@@ -664,12 +679,14 @@ impl<S: Shelf> Desk<S> {
         // An answer is waited for: five or six pictures a second are enough.
         let news = self.page == Page::Run && self.rate().0 >= 16 && self.answer_in() > 0;
         let slice = if news { 2 * SLICE } else if self.in_strips() && self.leap.is_none() { THIN } else { SLICE };
-        let went = self.universe.run(to, slice, |_, _| ());
+        let way = self.stop_before(to);
+        let went = self.universe.run(way, slice, |_, _| ());
         if self.loud && self.machine().is_some() && self.universe.in_tree() {
             // A large machine would crawl in there.
             return self.no_room_for_sound();
         }
         match went {
+            Went::There if way < to => {}
             Went::There => self.goal = None,
             Went::OnTheWay => {}
             // The sound's memory may be enough.
@@ -678,6 +695,7 @@ impl<S: Shelf> Desk<S> {
                 (self.goal, self.stuck, self.paused) = (None, true, true);
             }
         }
+        self.judge();
         if self.goal.is_none() {
             self.pulse.push(self.universe.population());
             if let Some((from, since)) = self.leap.take().filter(|_| self.universe.age() == to) {
@@ -808,8 +826,9 @@ impl<S: Shelf> Desk<S> {
         if !self.universe.begin(cells, walls) {
             self.too_big();
         }
-        // On that lattice no two squares are alike.
-        self.universe.plain = self.machine().is_some();
+        // On that lattice no two squares are alike, and for a puzzle every generation counts.
+        self.universe.plain = self.machine().is_some() || self.trial().is_some();
+        self.puzzling.verdict = None;
         self.begun();
         // In a crowd everybody has been everywhere.
         self.trailing = self.began_with < CROWD;
@@ -831,7 +850,7 @@ impl<S: Shelf> Desk<S> {
     }
 
     /// Is there a list over the upper part of the sky?
-    pub fn listed(&self) -> bool { matches!(self.page, Page::Library | Page::Rules | Page::Make | Page::Machines) }
+    pub fn listed(&self) -> bool { matches!(self.page, Page::Library | Page::Rules | Page::Make | Page::Machines | Page::Puzzles | Page::Hunt) }
 
     /// Cells made for one size of board, in the middle of the one there is.
     fn centered(&self, p: Pack) -> Pack {
@@ -897,6 +916,7 @@ impl<S: Shelf> Desk<S> {
             Start::Drawing(..) | Start::Mine(..) | Start::Own(_) => (n >= 10) as u64,
             Start::World(_) => ramp(8, 0, 60, 1),
             Start::Wired(..) => 1 << (n / 30).min(5),
+            Start::Puzzle(..) => 0,
             Start::Famous(i) => match library::get(*i).map(|m| m.fact) {
                 None | Some(Fact::Still) => 0,
                 Some(Fact::Again(p)) if p < 10 => (n % 2 == 0) as u64,
@@ -1758,6 +1778,8 @@ impl<S: Shelf> Desk<S> {
             Key::Char('m' | 'M' | '/') => self.open_library(),
             Key::Char('u' | 'U') => self.open_rules(),
             Key::Char('k' | 'K') => self.show_machine(),
+            Key::Char('q' | 'Q') => self.show_puzzle(),
+            Key::Char('h' | 'H') => self.open_hunt(),
             Key::Char('i' | 'I') if !self.start_is_blank() => {
                 self.home = Page::Show;
                 (self.page, self.goal, self.speed) = (Page::Run, None, USUAL);
@@ -1808,6 +1830,9 @@ impl<S: Shelf> Desk<S> {
             Page::Sound => self.sound_key(key),
             Page::Machines => self.machines_key(key),
             Page::Bench => self.bench_key(key),
+            Page::Puzzles => self.puzzles_key(key),
+            Page::Place => self.place_key(key),
+            Page::Hunt => self.hunt_key(key),
             Page::Keys => self.page = self.behind,
         }
         Action::Stay
@@ -1905,6 +1930,7 @@ impl<S: Shelf> Desk<S> {
                 self.paused = false;
             }
             Key::Char('w' | 'W') if self.machine().is_some() => self.say("A machine needs a world without edges."),
+            Key::Char('w' | 'W') if self.trial().is_some() => self.say("This puzzle is for a world without edges."),
             Key::Char('w' | 'W') => {
                 self.world = (self.world + 1) % 5;
                 self.again();
@@ -1932,6 +1958,9 @@ impl<S: Shelf> Desk<S> {
             Key::Char('i' | 'I') => self.open_scope(),
             Key::Char('u' | 'U') => self.open_rules(),
             Key::Char('k' | 'K') => self.show_machine(),
+            Key::Char('q' | 'Q') => self.show_puzzle(),
+            Key::Char('h' | 'H') => self.open_hunt(),
+            Key::Char('e' | 'E' | 'd' | 'D') if self.trial().is_some() => self.try_it(),
             Key::Char('e' | 'E' | 'd' | 'D') if self.machine().is_some() => self.take_apart(),
             Key::Char('e' | 'E' | 'd' | 'D') => self.open_editor(),
             Key::Char('?') => self.open_keys(),
@@ -1946,8 +1975,12 @@ impl<S: Shelf> Desk<S> {
                 if self.home == Page::Rules {
                     return self.show_rule(Page::Rules);
                 }
-                if self.home == Page::Machines {
-                    return self.show_machine();
+                match self.home {
+                    Page::Machines => return self.show_machine(),
+                    Page::Puzzles if self.trial().is_some() => return self.try_it(),
+                    Page::Puzzles => return self.show_puzzle(),
+                    Page::Hunt => return self.open_hunt(),
+                    _ => {}
                 }
                 self.page = Page::Show;
                 self.quiet = 0;
@@ -2074,6 +2107,9 @@ impl<S: Shelf> Desk<S> {
 
     /// Another app comes to the front: don't lose what is being drawn.
     pub fn on_background(&mut self) {
+        if self.page == Page::Hunt {
+            self.keep_hunt_now();
+        }
         if self.page == Page::Draw && self.edited {
             self.keep_drawing();
         }

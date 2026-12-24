@@ -13,6 +13,8 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 - **Files**: RLE, .cells and .mc (macrocell), in and out, through a small web page in your own network. A damaged file is refused with a sentence that says what is wrong with it. `S` keeps what you see on your own shelf.
 - **Other rules**: `U` shows 21 of them, alive, and lets you make your own: with how many neighbors a cell is born and lives on, and whether it fades before it goes. Worlds can be endless, a board with walls, a ring, or wrapped with or without a twist (`W`).
 - **Machines**: press `K`. Logic made of gliders: gates, a clock and an adder whose switches you turn while it runs, and a bench to take them apart and wire your own.
+- **Puzzles**: press `Q`. Twelve of them, from four cells that stand still to seven that go on for 5,000 generations. Any solution counts, also one nobody thought of.
+- **The hunt**: press `H` and leave the device on the table. It runs small random boards one after the other and keeps everything that beats or flies.
 - **Sound**: press `P` and the universe plays. A line goes over the sky, and what lives under it sounds like small bells, high above and low below, over a slow heartbeat. It is off until you ask for it, and never louder or faster than you set it.
 - **Leaps.** The engine never works anything out twice, so where there is order it jumps: millions of generations in a second for a glider gun. `L` leaps as far as you say. Where there is chaos it goes step by step, and says so.
 - **Zoom** from one cell to a dot that is millions of cells wide. The camera stays with the pattern by itself until you take over.
@@ -32,6 +34,8 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | `M` | The library (`/` does the same) |
 | | `U` | Other rules |
 | | `K` | Machines made of gliders |
+| | `Q` | Puzzles |
+| | `H` | The hunt |
 | | `P` | Watch it, with sound |
 | | `E` | Draw, starting from it |
 | | `R` | Another random one, or from the beginning |
@@ -79,6 +83,12 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | `T`, Space | Turn |
 | | `D` `U` | Take away, undo |
 | | Enter | Run it |
+| A puzzle | arrows, Enter | Move; put a cell or take it away |
+| | F1 | Run it |
+| | `H`, then `S` | A hint, one way to do it |
+| | `C` | Clear |
+| The hunt | ↑ ↓, Enter | What it found; take it out alone |
+| | Backspace | Stop; all finds are kept |
 | Library | letters | Find |
 | | ↑ ↓ ← → | Choose, one or eight at a time |
 | | Enter | Open |
@@ -111,6 +121,8 @@ PDDB dictionary `life`:
 - `looks`: night or day.
 - `sound`: volume and tempo, as JSON with a `version`. Not whether it is on: it never is when Life opens.
 - `machine`: the machine you wired, one part on a line.
+- `puzzles`: for each puzzle your cells and the fewest it was solved with, as JSON with a `version`.
+- `hunt`: the number of boards and up to 48 finds, each with one of its kind as RLE; JSON with a `version`.
 - `rule`: the rule you made last, such as `B3/S23` or `B2/S/3`.
 - `mine`: the list of your shelf, as JSON with a `version`, and `mine-0`, `mine-1` and so on: what is on it, as RLE or as a macrocell file. Up to 100, each up to 32 KB.
 
@@ -128,6 +140,7 @@ Read: RLE with up to eight kinds of cells, .cells and .mc with two, up to 32 KB,
 - Memory ends somewhere: a pattern may cover 352 tiles of 32 by 32 cells, or more if there is enough order in it. When it can't go on, it says so.
 - The microscope looks at up to 2,000 blocks of 8 by 8 cells, and otherwise at what is in view. It frames 600 things. Puffers, rakes and guns with a beat over 130 are "Still changing" to it. It watches each thing alone: what will happen when two of them meet it doesn't say.
 - Very crowded worlds are painted in strips: a new picture is about half of the sky then, and the next one the other half.
+- The hunt goes on only while its page is open and Life is in front. It gives up boards that haven't settled after 3,000 generations, and what flies out of 160 by 160 cells is gone.
 - The bench has 49 by 49 places and room for 64 parts, and three switches.
 - Worlds in which cells fade have 160 by 200 cells, and are worked out whole, step by step. Rules in which a cell is born without neighbors don't run.
 - "Settled" is judged by the number of cells: it has to repeat for 240 generations at least, with a period of 60 at most. Two gliders far apart that will meet much later can fool it. If they do meet, it takes the word back.
@@ -148,6 +161,8 @@ core/src/hash.rs       the engine for order: HashLife in a fixed amount of memor
 core/src/grid.rs       the engine for cells that fade
 core/src/rule.rs       births, survivors, kinds of cells
 core/src/machines.rs   logic made of gliders: parts, the lattice, those built in
+core/src/puzzles.rs    twelve puzzles, and what decides them
+core/src/hunt.rs       random boards, and what is left of them
 core/src/worlds.rs     rules worth a look (worlds.txt)
 core/src/universe.rs   all together, and the past
 core/src/watch.rs      notices how a run ends
@@ -162,6 +177,7 @@ core/src/files.rs      RLE, .cells and .mc, in and out
 core/src/away.rs       the web page for files, without sockets
 core/src/sound.rs      what is seen as a score, and the score as samples
 core/src/desk.rs       pages, keys, speed, what is kept
+core/src/desk/play.rs  the pages of puzzles and hunt
 core/src/screens.rs    every page
 core/src/{pack,rle,starts,patterns,best,pulse,say,font,picture}.rs
 core/tests/            engines against a plain one, old saves, random keys, flashing, memory

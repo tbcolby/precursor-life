@@ -13,6 +13,8 @@ What the app does and how to use it is in [README.md](README.md), what changed w
 - `sound.rs` makes a `Score` of the picture of cells that `view::draw` returns, and `Band` makes samples of it. `src/sound.rs` hands them to the codec from a thread that is there only while there is sound. The line on the screen is at the step that is heard, not the one that was worked out last.
 
 - `machines.rs`: every gun has the same phase and stands on a lattice of 30 cells, so a stream shifted by one step is the same stream (a glider needs 4 generations for a cell, a gun 30 for a glider, and 4 times 30 is a multiple of 30). That is why every crossing is clean. A mouth is opened and closed only at generation 26 of 30 (`TURN`), see `Desk::turn_switches`. The layouts in `BUILT` came from a search; the tests run each of them with every setting.
+- `puzzles.rs`: a puzzle is judged by `Puzzle::judge` at one generation, which `Desk::stop_before` never lets a leap jump over, or by the watch's outcome. `Universe::plain` keeps it on the tile field, so that every generation is seen. Each has one `way`, run by a test through the real keys.
+- `hunt.rs` runs boards on a `Slide` and lets `census.rs` name what is left. It holds memory only while its page is open.
 - `src/helper.rs` starts a thread on a stack from the app's heap. The heap never shrinks on Xous, so what a leap once needed lies idle: `Universe::aside` moves the engine out of the way, so that there is one piece large enough.
 
 ## Rules that hold
