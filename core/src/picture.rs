@@ -264,13 +264,16 @@ impl Picture {
     /// Everything that differs from `shown`, as few boxes as is worth the trouble,
     /// and make `shown` the same. The device takes about 25 microseconds for a box
     /// and one for each dot in it.
-    pub fn changes(&self, shown: &mut Picture, mut paint: impl FnMut(Area, bool)) {
+    pub fn changes(&self, shown: &mut Picture, paint: impl FnMut(Area, bool)) { self.changes_in(0, self.h, shown, paint) }
+
+    /// The same between two rows, the second not included.
+    pub fn changes_in(&self, from: i32, to: i32, shown: &mut Picture, mut paint: impl FnMut(Area, bool)) {
         debug_assert_eq!((self.w, self.h), (shown.w, shown.h));
         for dark in [false, true] {
             let mut open: Vec<Area> = Vec::new();
             let mut next: Vec<Area> = Vec::new();
             let flip = if dark { 0 } else { !0 };
-            for y in 0..self.h {
+            for y in from..to {
                 let at = y as usize * self.stride;
                 let (new, old) = (&self.bits[at..at + self.stride], &shown.bits[at..at + self.stride]);
                 // By the word: the machine's own comparison goes by the byte.
@@ -305,7 +308,38 @@ impl Picture {
             }
             open.drain(..).for_each(|a| paint(a, dark));
         }
-        shown.bits.copy_from_slice(&self.bits);
+        shown.take(self, from, to);
+    }
+
+    /// These rows from another one.
+    pub fn take(&mut self, other: &Picture, from: i32, to: i32) {
+        let rows = from as usize * self.stride..to as usize * self.stride;
+        self.bits[rows.clone()].copy_from_slice(&other.bits[rows]);
+    }
+
+    /// About how long it takes a device to paint what changed between two rows, in
+    /// microseconds. Measured in an emulator: so much for a box, so much for a dot.
+    pub fn cost(&self, from: i32, to: i32, shown: &Picture) -> u32 {
+        let (mut boxes, mut dots) = (0, 0);
+        for i in 0..self.stride {
+            // Where a stretch begins and none began just above: a new box.
+            let mut above = [0u32; 2];
+            for y in from as usize..to as usize {
+                let at = y * self.stride + i;
+                let (new, turned) = (self.bits[at], self.bits[at] ^ shown.bits[at]);
+                if turned == 0 {
+                    above = [0; 2];
+                    continue;
+                }
+                dots += turned.count_ones();
+                for (above, must) in above.iter_mut().zip([turned & new, turned & !new]) {
+                    let begins = must & !(must << 1);
+                    boxes += (begins & !*above).count_ones();
+                    *above = begins;
+                }
+            }
+        }
+        boxes * 39 + dots * 7 / 5
     }
 
     /// The same picture with every dot turned: nothing of it is what is shown.

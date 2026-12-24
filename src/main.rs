@@ -8,6 +8,7 @@
 
 mod app;
 mod door;
+mod helper;
 mod sound;
 
 use num_traits::{FromPrimitive, ToPrimitive};

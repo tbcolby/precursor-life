@@ -18,6 +18,7 @@ pub mod grid;
 pub mod hash;
 pub mod known;
 pub mod library;
+pub mod machines;
 pub mod pack;
 pub mod patterns;
 pub mod picture;

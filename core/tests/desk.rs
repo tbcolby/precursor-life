@@ -124,6 +124,8 @@ fn keep_the_saves_of_this_version() {
     keys(&mut d, "s\r");
     // Louder and slower than usual.
     keys(&mut d, &format!("p{UP}{LEFT}{LEFT}"));
+    // An AND of your own, with a gun more.
+    keys(&mut d, &format!("{}k{DOWN}{DOWN}{DOWN}{DOWN}e{}g", BACK.to_string().repeat(9), UP.to_string().repeat(6)));
     let to = format!("tests/saves/{}", env!("CARGO_PKG_VERSION"));
     std::fs::create_dir_all(&to).unwrap();
     m.all.borrow().iter().for_each(|(k, b)| std::fs::write(format!("{to}/{k}"), b).unwrap());
@@ -144,6 +146,7 @@ fn everything_kept_by_later_ones_opens() {
         (kept!("0.4.0", "best"), kept!("0.4.0", "drawing"), kept!("0.4.0", "looks"), kept!("0.4.0", "cells.txt")),
         (kept!("0.5.0", "best"), kept!("0.5.0", "drawing"), kept!("0.5.0", "looks"), kept!("0.5.0", "cells.txt")),
         (kept!("0.7.0", "best"), kept!("0.7.0", "drawing"), kept!("0.7.0", "looks"), kept!("0.7.0", "cells.txt")),
+        (kept!("0.8.0", "best"), kept!("0.8.0", "drawing"), kept!("0.8.0", "looks"), kept!("0.8.0", "cells.txt")),
         (kept!("0.6.0", "best"), kept!("0.6.0", "drawing"), kept!("0.6.0", "looks"), kept!("0.6.0", "cells.txt")),
     ] {
         let d = desk(&with(&[("best", best), ("drawing", drawing), ("looks", looks)]));
@@ -188,13 +191,27 @@ fn the_rules_of_earlier_ones_open() {
     }
     rules_open(&files!("0.6.0"));
     rules_open(&files!("0.7.0"));
+    rules_open(&files!("0.8.0"));
 }
 
 /// From 0.7 on there is how you like the sound.
 #[test]
 fn the_sound_of_earlier_ones_opens() {
-    let d = desk(&with(&[("sound", include_bytes!("saves/0.7.0/sound"))]));
-    assert_eq!((d.loud, d.sound.volume, d.sound.tempo), (false, 4, 2));
+    for sound in [&include_bytes!("saves/0.7.0/sound")[..], include_bytes!("saves/0.8.0/sound")] {
+        let d = desk(&with(&[("sound", sound)]));
+        assert_eq!((d.loud, d.sound.volume, d.sound.tempo), (false, 4, 2));
+    }
+}
+
+/// From 0.8 on there is a machine you wired.
+#[test]
+fn the_machines_of_earlier_ones_open() {
+    let machine = &include_bytes!("saves/0.8.0/machine")[..];
+    let mut d = desk(&with(&[("machine", machine)]));
+    assert_eq!(d.wires.parts.len(), 7);
+    assert_eq!(d.wires.text().as_bytes(), machine);
+    keys(&mut d, &format!("k{UP}\r"));
+    assert_eq!((d.page, d.start.name(), d.machine().unwrap().parts.len()), (Page::Run, "Your own machine", 7));
 }
 
 fn rules_open(files: &[(&str, &[u8])]) {
@@ -1017,13 +1034,121 @@ fn no_rule_flashes() {
                 now += d.interval_ms() as u64;
                 d.clock(now);
                 d.tick();
-                g.show(now, |p| screens::draw(&mut d, p), |_, _| ());
+                seen(&mut d, &mut g, now);
                 judge.see(g.shown(), now);
             }
         }
         assert_eq!(d.page, Page::Run);
         println!("RULE {}: flashing at worst {}% of the screen", d.rule.text(), judge.worst);
         assert!(judge.worst < 25);
+    }
+}
+
+/// A picture of this board on the screen, as the shell does it.
+fn seen(d: &mut Desk<Mem>, g: &mut Glass, now: u64) {
+    g.show(now, |p| screens::draw(d, p), |_, _| ());
+    d.pictured(g);
+}
+
+/// Rules somebody could make, of all kinds, on a full board and on one half full, at
+/// every speed. Nothing flashes.
+fn no_rule_of_yours_flashes(part: u64) {
+    let mut dice = Dice(seed(part));
+    let full = Pack::from_cells((0..160 * 200).map(|i| (i % 160, i / 160)));
+    let half = Pack::from_cells((0..160 * 200).filter(|_| dice.roll(2) == 0).map(|i| (i % 160, i / 160)));
+    // Those that turn everything over, then by chance: any number of births but none.
+    let all = ["B12345678/S", "B8/S", "B78/S", "B5678/S", "B123478/S0123478", "B1/S", "B12345678/S/3", "B1234/S5678"];
+    let mut rules: Vec<String> = all.iter().skip(part as usize % 4).step_by(4).map(|s| s.to_string()).collect();
+    for i in 0..18 {
+        let mut some = |from: u32, much: u32| (from..9).filter(|_| dice.roll(4) < much).map(|d| d.to_string()).collect::<String>();
+        let (b, s) = (some(1, 1 + i % 3), some(0, 1 + i % 2));
+        let k = dice.roll(12);
+        rules.push(format!("B{b}/S{s}{}", if k > 8 { format!("/{}", k - 6) } else { String::new() }));
+    }
+    let (mut worst, mut said) = (0, 0);
+    for rule in &rules {
+        for board in [&full, &half] {
+            let file = life_core::rle::drawing(board, life_core::rle::BOARD);
+            let m = with(&[("rule", rule.as_bytes()), ("drawing", file.as_bytes())]);
+            let mut d = desk(&m);
+            let mut g = Glass::new(screens::WIDE, 503);
+            let mut judge = Judge::default();
+            let mut now = 0;
+            // Your drawing, then your rule with it, first in the list and then closely.
+            for next in [&format!("{LEFT}\ru{UP}{RIGHT}{RIGHT}")[..], "\r\r", "1", "2", "3", "5", "6", "7", "8", "9", "x4", "z4"] {
+                keys(&mut d, next);
+                for _ in 0..25 {
+                    now += d.interval_ms() as u64;
+                    d.clock(now);
+                    d.tick();
+                    seen(&mut d, &mut g, now);
+                    judge.see(g.shown(), now);
+                }
+            }
+            assert_eq!((d.page, d.rule.text()), (Page::Run, life_core::rule::Rule::read(rule).unwrap().text()));
+            assert!(judge.worst < 25, "{rule}: {}%", judge.worst);
+            worst = worst.max(judge.worst);
+            said += d.flashes() as u32;
+        }
+    }
+    println!("YOURS part {part}: {} rules, flashing at worst {worst}% of the screen, {said} say that they would", rules.len());
+}
+#[test]
+fn no_rule_of_yours_flashes_1() { no_rule_of_yours_flashes(41) }
+#[test]
+fn no_rule_of_yours_flashes_2() { no_rule_of_yours_flashes(42) }
+#[test]
+fn no_rule_of_yours_flashes_3() { no_rule_of_yours_flashes(43) }
+#[test]
+fn no_rule_of_yours_flashes_4() { no_rule_of_yours_flashes(44) }
+
+/// The board that turns over every time stands still once every second one shows, and
+/// goes as fast as before.
+#[test]
+fn a_world_that_would_flash_shows_every_second_generation() {
+    let file = life_core::rle::drawing(&Pack::from_cells([(80, 100)]), life_core::rle::BOARD);
+    let m = with(&[("rule", b"B12345678/S"), ("drawing", file.as_bytes())]);
+    let mut d = desk(&m);
+    let mut g = Glass::new(screens::WIDE, 503);
+    let mut now = 0;
+    keys(&mut d, &format!("{LEFT}\ru{UP}\r\r"));
+    let mut late = 0;
+    for i in 0..400 {
+        now += d.interval_ms() as u64;
+        d.clock(now);
+        d.tick();
+        seen(&mut d, &mut g, now);
+        late += (i > 200 && g.flashes()) as u32;
+    }
+    println!("STROBE: generation {} after {now} ms, {late} of 200 pictures late", d.universe.age());
+    assert!(d.flashes() && d.universe.age() % 2 == 0);
+    assert!(d.universe.age().abs_diff(now / 100) <= now / 1000, "{} after {now}", d.universe.age());
+    assert_eq!(late, 0);
+}
+
+/// Births without neighbors would light up the whole empty sky, again and again. There is
+/// no way in for them.
+#[test]
+fn no_way_in_for_a_sky_that_lights_up() {
+    let mut dice = Dice(seed(45));
+    let some = |dice: &mut Dice| (1..9).filter(|_| dice.roll(2) == 0).map(|d| d.to_string()).collect::<String>();
+    let mut rules = vec!["B0/S".to_string(), "B0123478/S01234678".into(), "B012345678/S".into(), "B0/S012345678/5".into()];
+    rules.extend((0..40).map(|_| format!("B0{}/S{}", some(&mut dice), some(&mut dice))));
+    for rule in rules {
+        assert!(life_core::rule::Rule::read(&rule).unwrap_err().contains("light up"));
+        // Kept by somebody else, and in files from outside.
+        let m = with(&[("rule", rule.as_bytes())]);
+        let mut d = desk(&m);
+        assert_eq!(d.own.born & 1, 0);
+        let rle = format!("x = 3, y = 1, rule = {rule}\n3o!");
+        for file in [rle.clone(), format!("[M2] (golly 4.0)\n#R {rule}\n$$.***$\n")] {
+            assert!(d.give(file.into_bytes()).unwrap_err().contains("light up"), "{rule}");
+        }
+        let m = with(&[("drawing", rle.as_bytes())]);
+        assert_eq!(desk(&m).rule.born & 1, 0);
+        // And typed.
+        keys(&mut d, &format!("u{UP}\r0"));
+        assert!(d.page == Page::Make && d.own.born & 1 == 0);
     }
 }
 

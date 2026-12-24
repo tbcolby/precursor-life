@@ -12,6 +12,7 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 - **The microscope**: `I` lists what is on the board, by name, with how many, period and speed, and frames each one. What it says is measured there and then. Enter takes one out alone.
 - **Files**: RLE, .cells and .mc (macrocell), in and out, through a small web page in your own network. A damaged file is refused with a sentence that says what is wrong with it. `S` keeps what you see on your own shelf.
 - **Other rules**: `U` shows 21 of them, alive, and lets you make your own: with how many neighbors a cell is born and lives on, and whether it fades before it goes. Worlds can be endless, a board with walls, a ring, or wrapped with or without a twist (`W`).
+- **Machines**: press `K`. Logic made of gliders: gates, a clock and an adder whose switches you turn while it runs, and a bench to take them apart and wire your own.
 - **Sound**: press `P` and the universe plays. A line goes over the sky, and what lives under it sounds like small bells, high above and low below, over a slow heartbeat. It is off until you ask for it, and never louder or faster than you set it.
 - **Leaps.** The engine never works anything out twice, so where there is order it jumps: millions of generations in a second for a glider gun. `L` leaps as far as you say. Where there is chaos it goes step by step, and says so.
 - **Zoom** from one cell to a dot that is millions of cells wide. The camera stays with the pattern by itself until you take over.
@@ -30,6 +31,7 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | Enter | Watch it closely |
 | | `M` | The library (`/` does the same) |
 | | `U` | Other rules |
+| | `K` | Machines made of gliders |
 | | `P` | Watch it, with sound |
 | | `E` | Draw, starting from it |
 | | `R` | Another random one, or from the beginning |
@@ -67,6 +69,16 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | Making one | arrows | Move |
 | | Space, or a digit | On and off; in the last row, how many kinds of cells |
 | | Enter | Run it |
+| Machines | ↑ ↓, Enter | Choose, run it |
+| | `E` | Take it apart: it becomes your own |
+| | `A` `B` `C` | While it runs: turn a switch |
+| The bench | arrows | Go from place to place |
+| | `G` | A gun |
+| | `A` `B` `C` | A gun with a switch; the same letter again: it shoots while that is off |
+| | `O` `L` | An eater; an eater with a lamp |
+| | `T`, Space | Turn |
+| | `D` `U` | Take away, undo |
+| | Enter | Run it |
 | Library | letters | Find |
 | | ↑ ↓ ← → | Choose, one or eight at a time |
 | | Enter | Open |
@@ -88,7 +100,7 @@ Fast flashing of a large area can cause seizures, and Life can flash. Every pict
 
 Eight volumes and six tempos, from one and a half steps a second to six. The volume is the largest sample there can be, and the tempo is that of the line, not of the universe: at 320 generations a second it is as calm as at one. Tests hold it to both. It plays wherever something is alive on the screen, and is silent while you draw, look through the microscope or have the page for files open, and when the universe stands still. How loud it is in your room also depends on the device: begin softly with headphones.
 
-Sound takes a tenth of a megabyte. A pattern that needs that much itself goes first: the sound switches itself off and says so.
+The thread that plays needs a tenth of a megabyte, and gets it out of what the app already has. A pattern that needs that much itself goes first: the sound switches itself off and says so.
 
 ## Storage
 
@@ -98,6 +110,7 @@ PDDB dictionary `life`:
 - `drawing`: your last drawing in the run length format (RLE) other Life programs read, with its place and its rule. Drawings from 0.1 open.
 - `looks`: night or day.
 - `sound`: volume and tempo, as JSON with a `version`. Not whether it is on: it never is when Life opens.
+- `machine`: the machine you wired, one part on a line.
 - `rule`: the rule you made last, such as `B3/S23` or `B2/S/3`.
 - `mine`: the list of your shelf, as JSON with a `version`, and `mine-0`, `mine-1` and so on: what is on it, as RLE or as a macrocell file. Up to 100, each up to 32 KB.
 
@@ -112,8 +125,10 @@ Read: RLE with up to eight kinds of cells, .cells and .mc with two, up to 32 KB,
 ## Limitations
 
 - Never run on a real device.
-- Memory ends somewhere: a pattern may cover 400 tiles of 32 by 32 cells, or more if there is enough order in it. When it can't go on, it says so.
+- Memory ends somewhere: a pattern may cover 352 tiles of 32 by 32 cells, or more if there is enough order in it. When it can't go on, it says so.
 - The microscope looks at up to 2,000 blocks of 8 by 8 cells, and otherwise at what is in view. It frames 600 things. Puffers, rakes and guns with a beat over 130 are "Still changing" to it. It watches each thing alone: what will happen when two of them meet it doesn't say.
+- Very crowded worlds are painted in strips: a new picture is about half of the sky then, and the next one the other half.
+- The bench has 49 by 49 places and room for 64 parts, and three switches.
 - Worlds in which cells fade have 160 by 200 cells, and are worked out whole, step by step. Rules in which a cell is born without neighbors don't run.
 - "Settled" is judged by the number of cells: it has to repeat for 240 generations at least, with a period of 60 at most. Two gliders far apart that will meet much later can fool it. If they do meet, it takes the word back.
 
@@ -132,6 +147,7 @@ core/src/field.rs      the engine for chaos: tiles of 32x32 cells, only where so
 core/src/hash.rs       the engine for order: HashLife in a fixed amount of memory
 core/src/grid.rs       the engine for cells that fade
 core/src/rule.rs       births, survivors, kinds of cells
+core/src/machines.rs   logic made of gliders: parts, the lattice, those built in
 core/src/worlds.rs     rules worth a look (worlds.txt)
 core/src/universe.rs   all together, and the past
 core/src/watch.rs      notices how a run ends
@@ -151,6 +167,7 @@ core/src/{pack,rle,starts,patterns,best,pulse,say,font,picture}.rs
 core/tests/            engines against a plain one, old saves, random keys, flashing, memory
 src/main.rs, app.rs    GAM registration, pump, painting
 src/door.rs            the sockets for the web page
+src/helper.rs          threads whose stack is part of the app's own heap
 src/sound.rs           the thread that hands samples to the codec
 ```
 

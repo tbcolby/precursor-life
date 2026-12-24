@@ -6,10 +6,11 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::sync::Arc;
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use life_core::away::{self, Goods, Line, News};
+
+use crate::helper::Helper;
 
 const MOMENT: Duration = Duration::from_millis(100);
 /// Somebody who says nothing for this long is let go.
@@ -24,7 +25,7 @@ const STACK: usize = 48 * 1024;
 pub struct Door {
     stop: Arc<AtomicBool>,
     news: Receiver<News>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<Helper>,
 }
 
 /// The network, asked for when it is first needed and then kept as long as the app
@@ -92,7 +93,7 @@ impl Door {
                 }
             }
         };
-        let thread = std::thread::Builder::new().stack_size(STACK).spawn(wait).map_err(|_| "No room for that now. Try again.")?;
+        let thread = Helper::start(STACK, wait).ok_or("No room for that now. Try again.")?;
         Ok((Self { stop, news, thread: Some(thread) }, address))
     }
 
@@ -107,8 +108,8 @@ impl Drop for Door {
         while self.thread.as_ref().is_some_and(|t| !t.is_finished()) && since.elapsed() < 6 * MOMENT {
             std::thread::sleep(MOMENT / 5);
         }
-        if let Some(t) = self.thread.take().filter(JoinHandle::is_finished) {
-            t.join().ok();
+        if let Some(t) = self.thread.take().filter(Helper::is_finished) {
+            t.join();
         }
     }
 }

@@ -356,6 +356,17 @@ fn fading(p: &mut Picture, u: &Universe, view: &View, h: i32, ink: Ink) {
                 }
                 continue;
             }
+            if d < 6 {
+                // A line for a stretch of them: less to paint than a square for each.
+                let y = (ty + y as i64 - y0) as i32 * d + 1;
+                while left != 0 && (0..h).contains(&y) {
+                    let i = left.trailing_zeros();
+                    let n = (left >> i).trailing_ones();
+                    left &= if i + n >= 32 { 0 } else { !0 << (i + n) };
+                    p.fill(area((tx + i as i64 - x0) as i32 * d, y, n as i32 * d, 1), ink);
+                }
+                continue;
+            }
             while left != 0 {
                 let i = left.trailing_zeros();
                 left &= left - 1;

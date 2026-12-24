@@ -38,6 +38,16 @@ impl Bounds {
 }
 
 impl Pack {
+    /// Some cells more, and some less.
+    pub fn changed(&self, add: &[(i32, i32)], away: &[(i32, i32)]) -> Pack { Pack::from_cells(self.cells().filter(|c| !away.contains(c)).chain(add.iter().copied()).collect::<Vec<_>>()) }
+
+    /// Move to where it fits best in the memory now, unless somebody else has it too.
+    pub fn settle(&mut self) {
+        if let Some(v) = Rc::get_mut(&mut self.0) {
+            *v = v.as_slice().to_vec();
+        }
+    }
+
     pub fn from_blocks(mut b: Vec<Block>) -> Self {
         b.retain(|b| b.bits != 0);
         b.sort_unstable();

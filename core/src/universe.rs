@@ -17,8 +17,8 @@ use crate::rule::{Rule, LIFE};
 use crate::watch::{Outcome, Watch};
 
 /// Tiles of the field and nodes of the quadtree: 117 and 134 KB, never both at once.
-pub const TILES: usize = 400;
-pub const NODES: usize = 9_000;
+pub const TILES: usize = 352;
+pub const NODES: usize = 8_200;
 /// How much memory it may take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Room {
@@ -28,9 +28,9 @@ pub struct Room {
     pub past: usize,
 }
 
-pub const WIDE_ROOM: Room = Room { tiles: TILES, nodes: NODES, past: 36 * 1024 };
+pub const WIDE_ROOM: Room = Room { tiles: TILES, nodes: NODES, past: 24 * 1024 };
 /// While something else needs memory too: 50 to 70 KB less.
-pub const SNUG_ROOM: Room = Room { tiles: 160, nodes: 3200, past: 8 * 1024 };
+pub const SNUG_ROOM: Room = Room { tiles: 128, nodes: 2800, past: 6 * 1024 };
 
 /// Nodes while it rests: 42 KB.
 const RESTING: usize = 3_000;
@@ -135,6 +135,8 @@ pub struct Universe {
     /// See [`SHORT`]. Tests make it small to see both engines at work.
     pub short: u64,
     room: Room,
+    /// Nothing for the quadtree to find: it is asked only if the field gets too small.
+    pub plain: bool,
     /// Counted when it was last asked, for the quadtree.
     counted: Option<(u64, u64)>,
 }
@@ -156,6 +158,7 @@ impl Universe {
             engine: Engine::Field,
             short: SHORT,
             room: WIDE_ROOM,
+            plain: false,
             counted: None,
         }
     }
@@ -202,7 +205,10 @@ impl Universe {
     }
 
     fn hold(&self, p: &Pack) -> Option<Space> {
-        if self.rule.kinds > 2 {
+        // A world of the grid's size has its edges in reach all the time: the field would
+        // take five times as long.
+        let same = |w: Walls| (w.w, w.h) == (crate::grid::WIDE, crate::grid::HIGH);
+        if self.rule.kinds > 2 || self.walls.is_some_and(same) {
             return Some(Space::Grid(Grid::from_pack(p, self.rule, self.walls.map_or(Edge::Torus, |w| w.edge))));
         }
         if let Ok(f) = Field::from_pack(p, self.room.tiles) {
@@ -340,6 +346,9 @@ impl Universe {
     pub fn have(&mut self, room: Room) -> bool {
         let before = std::mem::replace(&mut self.room, room);
         self.trim();
+        if room.tiles > before.tiles {
+            self.tuner.big = false;
+        }
         let ok = match &mut self.space {
             Some(Space::Field(f)) => {
                 f.keep_to(room.tiles) || {
@@ -362,6 +371,43 @@ impl Universe {
     }
 
     pub fn room(&self) -> Room { self.room }
+
+    /// Is it in the quadtree now?
+    pub fn in_tree(&self) -> bool { matches!(self.space, Some(Space::Hash(_))) }
+
+    /// Move what is kept into the smallest gaps, so that the large ones join.
+    fn settle(&mut self) {
+        self.start.iter_mut().chain(self.past.iter_mut().map(|p| &mut p.1)).for_each(Pack::settle);
+    }
+
+    /// Do something that needs one large piece of memory, with the engine out of the way.
+    /// Where it stood is the largest gap there is. It comes back as it was.
+    pub fn aside<T>(&mut self, make: impl FnOnce() -> T) -> T {
+        match self.space.take() {
+            Some(Space::Grid(g)) => {
+                let (g, made) = g.aside(|| {
+                    self.settle();
+                    make()
+                });
+                self.space = Some(Space::Grid(g));
+                made
+            }
+            Some(Space::Field(f)) => {
+                let (p, tiles) = (f.pack(), f.most());
+                drop(f);
+                self.settle();
+                let made = make();
+                // It fitted before.
+                self.space = Field::from_pack(&p, tiles).ok().map(|f| self.field(f));
+                made
+            }
+            // A quadtree is as large as the gap it would leave.
+            space => {
+                self.space = space;
+                make()
+            }
+        }
+    }
 
     /// Give back the memory of the past. The way back then starts at generation 0.
     pub fn forget(&mut self) { self.past = Vec::new(); }
@@ -483,6 +529,21 @@ impl Universe {
         ok
     }
 
+    /// Put many cells at once, and take others away. The time stays as it is. False if
+    /// there is no room for that: then nothing changes.
+    pub fn change(&mut self, add: &[(i32, i32)], away: &[(i32, i32)]) -> bool {
+        let Some(before) = self.pack() else { return false };
+        let after = before.changed(add, away);
+        self.space = None;
+        self.space = self.hold(&after);
+        let ok = self.space.is_some();
+        if !ok {
+            self.space = self.hold(&before);
+        }
+        self.rewritten();
+        ok
+    }
+
     /// Somebody interfered: past and future are no longer known.
     fn rewritten(&mut self) {
         self.past.clear();
@@ -586,6 +647,9 @@ impl Universe {
 
     fn choose(&mut self, to: u64) -> Engine {
         if self.walls.is_some() {
+            return Engine::Field;
+        }
+        if self.plain && !self.tuner.big {
             return Engine::Field;
         }
         let far = to - self.age;

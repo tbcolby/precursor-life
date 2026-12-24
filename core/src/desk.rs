@@ -11,10 +11,12 @@ use crate::census::{Census, MARGIN};
 use crate::files::{self, Kind, What};
 use crate::grid::{HIGH, WIDE};
 use crate::library::{self, Fact};
+use crate::machines::{Does, Machine, Part, Way, BEAT, BUILT, FAR, PARTS, STEP, TURN};
 use crate::pack::{Bounds, Pack};
 use crate::patterns::PATTERNS;
 use crate::pulse::Pulse;
 use crate::rle::{self, Board};
+use crate::glass::Glass;
 use crate::rule::{Rule, LIFE};
 use crate::sound::{Score, Settings, FASTEST, LOUDEST};
 use crate::starts::{self, Start};
@@ -33,6 +35,8 @@ const LOOKS: &str = "looks";
 const RULE: &str = "rule";
 /// Volume and tempo, as JSON.
 const SOUND: &str = "sound";
+/// The machine you wired, as text.
+const MACHINE: &str = "machine";
 /// The list of your own shelf. Each thing on it is under its own key.
 const MINE: &str = "mine";
 const TOO_BIG: &str = "That is too big for the memory here.";
@@ -52,8 +56,16 @@ const END: u64 = 1 << 60;
 const FARTHEST: u64 = 1_000_000_000_000_000_000;
 /// Work in one tick, in hundreds of instructions: 50 ms on the device.
 const SLICE: u32 = 50_000;
+/// And while painting alone takes most of the time: rather fewer generations than fewer
+/// pictures.
+const THIN: u32 = 15_000;
+/// Closer than this a world full of life is shown, three dots a cell and a part of it: all of
+/// it would take a quarter of a second to paint.
+const CROWDED: i8 = 2;
 /// How soon to go on when a tick wasn't enough.
 const BUSY_MS: usize = 20;
+/// So many pictures in a row that had to wait are no accident.
+const HELD: u32 = 4;
 /// The opening page: a picture this often, and rest after so many without a key.
 const SHOW_MS: usize = 100;
 const REST: u32 = 6000;
@@ -158,6 +170,10 @@ pub enum Page {
     Make,
     /// How loud, and how fast.
     Sound,
+    /// Logic made of gliders.
+    Machines,
+    /// Take one apart, or wire your own.
+    Bench,
 }
 
 /// What a rule on that page begins with.
@@ -324,9 +340,27 @@ pub struct Desk<S: Shelf> {
     due: u64,
     /// There wasn't enough memory for the beginning: try once more.
     once_more: bool,
+    /// Generations whose picture had to wait because it would flash: the last one, when,
+    /// and how many in a row.
+    held: (u64, u64, u32),
+    /// Until when to say that pictures come in strips.
+    strips: u64,
     /// Where the camera was before.
     eye_before: (Eye, Follow),
     lent: Option<Lent>,
+    /// Which machine is chosen; the one after all others is yours.
+    pub wired_at: usize,
+    pub wires: Machine,
+    keep_wires: bool,
+    /// The switches that are on, one bit for each, and those that wait for their moment.
+    pub on: u8,
+    turning: u8,
+    /// When one was turned last.
+    pub turned: u64,
+    /// The bench: where the hand is, in steps, and which way the next part looks.
+    pub hand: (i32, i32),
+    pub way: Way,
+    wires_before: Vec<Machine>,
 }
 
 impl<S: Shelf> Desk<S> {
@@ -429,8 +463,19 @@ impl<S: Shelf> Desk<S> {
             mute: false,
             due: 0,
             once_more: false,
+            held: (0, 0, 0),
+            strips: 0,
             eye_before: (Eye::default(), Follow::Body),
             lent: None,
+            wired_at: 0,
+            wires: Machine::default(),
+            keep_wires: true,
+            on: 0,
+            turning: 0,
+            turned: 0,
+            hand: (0, 0),
+            way: Way::Se,
+            wires_before: Vec::new(),
         };
         match d.shelf.read(RULE) {
             Ok(None) => {}
@@ -439,6 +484,14 @@ impl<S: Shelf> Desk<S> {
                 None => d.keep_rule = false,
             },
             Err(Refused) => d.keep_rule = false,
+        }
+        match d.shelf.read(MACHINE) {
+            Ok(None) => {}
+            Ok(Some(b)) => match std::str::from_utf8(&b).ok().filter(|t| !t.is_empty()).and_then(Machine::read) {
+                Some(m) => d.wires = m,
+                None => d.keep_wires = false,
+            },
+            Err(Refused) => d.keep_wires = false,
         }
         match d.shelf.read(SOUND) {
             Ok(None) => {}
@@ -476,10 +529,10 @@ impl<S: Shelf> Desk<S> {
     /// Is [`tick`](Self::tick) needed?
     pub fn playing(&self) -> bool {
         match self.page {
-            Page::Show | Page::Library | Page::Rules | Page::Make => self.quiet < REST,
+            Page::Show | Page::Library | Page::Rules | Page::Make | Page::Machines => self.quiet < REST,
             Page::Sound => true,
             Page::Run => self.goal.is_some() || (!self.paused && !self.stuck) || self.say.is_some(),
-            Page::Draw => self.say.is_some(),
+            Page::Draw | Page::Bench => self.say.is_some(),
             Page::Keys | Page::Leap | Page::Name => false,
             // Somebody may be at the door.
             Page::Door => true,
@@ -512,7 +565,26 @@ impl<S: Shelf> Desk<S> {
     }
 
     /// Is this a page with sound?
-    pub fn sings(&self) -> bool { matches!(self.page, Page::Show | Page::Run | Page::Library | Page::Rules | Page::Make | Page::Sound) }
+    pub fn sings(&self) -> bool { matches!(self.page, Page::Show | Page::Run | Page::Library | Page::Rules | Page::Make | Page::Sound | Page::Machines) }
+
+    /// What came of the picture: did it have to wait, or not all of it fit? See `glass`.
+    pub fn pictured(&mut self, glass: &Glass) {
+        let age = self.universe.age();
+        if glass.in_strips() {
+            self.strips = self.now + 3000;
+        }
+        if glass.flashes() && self.held.0 != age && !self.flashes() {
+            let n = if self.now < self.held.1 + 2000 { self.held.2 + 1 } else { 1 };
+            self.held = (age, self.now, n);
+        }
+    }
+
+    /// This world would flash: only every second generation is worth a picture. In most
+    /// that flash light and dark take turns, and then it is still.
+    pub fn flashes(&self) -> bool { self.held.2 >= HELD }
+
+    /// Is there too much to paint for one picture?
+    pub fn in_strips(&self) -> bool { self.now < self.strips }
 
     /// The same without sound.
     fn pace_ms(&self) -> usize {
@@ -552,15 +624,22 @@ impl<S: Shelf> Desk<S> {
                 self.quiet += 1;
                 self.film();
             }
-            Page::Library | Page::Rules | Page::Make => {
+            Page::Library | Page::Rules | Page::Make | Page::Machines => {
                 self.quiet += 1;
                 self.live();
             }
             Page::Run | Page::Sound => {
+                if self.turning != 0 && self.universe.age() % BEAT == TURN {
+                    self.turn_switches();
+                }
                 if self.goal.is_none() && !self.paused && !self.stuck {
                     // To a generation this many divide: then it can be reached in one leap.
                     let (n, age) = (self.rate().0, self.universe.age());
                     self.goal = Some((age / n + 1) * n);
+                    if self.turning != 0 {
+                        let moment = (age + BEAT - 1 - TURN) / BEAT * BEAT + TURN;
+                        self.goal = self.goal.map(|g| g.min(moment.max(age + 1)));
+                    }
                     if age >= END {
                         (self.goal, self.paused) = (None, true);
                         self.say("That is as far as time goes here.");
@@ -582,7 +661,15 @@ impl<S: Shelf> Desk<S> {
     fn work(&mut self) {
         let Some(to) = self.goal else { return };
         let before = self.universe.outcome().is_some();
-        match self.universe.run(to, SLICE, |_, _| ()) {
+        // An answer is waited for: five or six pictures a second are enough.
+        let news = self.page == Page::Run && self.rate().0 >= 16 && self.answer_in() > 0;
+        let slice = if news { 2 * SLICE } else if self.in_strips() && self.leap.is_none() { THIN } else { SLICE };
+        let went = self.universe.run(to, slice, |_, _| ());
+        if self.loud && self.machine().is_some() && self.universe.in_tree() {
+            // A large machine would crawl in there.
+            return self.no_room_for_sound();
+        }
+        match went {
             Went::There => self.goal = None,
             Went::OnTheWay => {}
             // The sound's memory may be enough.
@@ -708,6 +795,9 @@ impl<S: Shelf> Desk<S> {
         let mut eye = Eye::default();
         if let Some(w) = walls {
             eye.show_all(&Bounds { x0: 0, y0: 0, x1: w.w as i64 - 1, y1: w.h as i64 - 1 }, crate::screens::WIDE, SKY, NEAR);
+            if self.rule != LIFE {
+                eye.zoom = eye.zoom.max(CROWDED);
+            }
         } else if let Some(b) = cells.bounds() {
             eye.show(&b, crate::screens::WIDE, SKY, NEAR - 1);
         } else {
@@ -718,6 +808,8 @@ impl<S: Shelf> Desk<S> {
         if !self.universe.begin(cells, walls) {
             self.too_big();
         }
+        // On that lattice no two squares are alike.
+        self.universe.plain = self.machine().is_some();
         self.begun();
         // In a crowd everybody has been everywhere.
         self.trailing = self.began_with < CROWD;
@@ -730,7 +822,7 @@ impl<S: Shelf> Desk<S> {
             return;
         }
         if let Some(w) = self.universe.walls() {
-            (self.eye.x, self.eye.y, self.eye.zoom) = (w.w as i64 / 2, w.h as i64 / 2, 1);
+            (self.eye.x, self.eye.y, self.eye.zoom) = (w.w as i64 / 2, w.h as i64 / 2, if self.rule == LIFE { 1 } else { CROWDED });
             self.eye.y -= self.eye.down(LIST / 2);
         } else if let Some(b) = self.universe.bounds() {
             self.eye.show(&b, crate::screens::WIDE, SKY - LIST, NEAR - 1);
@@ -739,7 +831,7 @@ impl<S: Shelf> Desk<S> {
     }
 
     /// Is there a list over the upper part of the sky?
-    fn listed(&self) -> bool { matches!(self.page, Page::Library | Page::Rules | Page::Make) }
+    pub fn listed(&self) -> bool { matches!(self.page, Page::Library | Page::Rules | Page::Make | Page::Machines) }
 
     /// Cells made for one size of board, in the middle of the one there is.
     fn centered(&self, p: Pack) -> Pack {
@@ -755,7 +847,8 @@ impl<S: Shelf> Desk<S> {
         self.began_with = self.universe.population();
         self.pulse = Pulse::default();
         self.pulse.push(self.began_with);
-        (self.record, self.stuck, self.goal) = (false, false, None);
+        (self.record, self.stuck, self.goal, self.held) = (false, false, None, (0, 0, 0));
+        (self.turning, self.turned) = (0, 0);
     }
 
     /// Under other rules it is mostly the whole that is worth seeing.
@@ -803,6 +896,7 @@ impl<S: Shelf> Desk<S> {
             },
             Start::Drawing(..) | Start::Mine(..) | Start::Own(_) => (n >= 10) as u64,
             Start::World(_) => ramp(8, 0, 60, 1),
+            Start::Wired(..) => 1 << (n / 30).min(5),
             Start::Famous(i) => match library::get(*i).map(|m| m.fact) {
                 None | Some(Fact::Still) => 0,
                 Some(Fact::Again(p)) if p < 10 => (n % 2 == 0) as u64,
@@ -850,6 +944,8 @@ impl<S: Shelf> Desk<S> {
         if self.goal.is_none() {
             match Self::pace(&self.start, self.shown) {
                 0 => return,
+                _ if self.flashes() && self.shown % 2 == 1 => return,
+                n if self.flashes() => self.goal = Some((self.universe.age() / 2 / n + 1) * 2 * n),
                 n => self.goal = Some((self.universe.age() / n + 1) * n),
             }
         }
@@ -1048,6 +1144,202 @@ impl<S: Shelf> Desk<S> {
     fn turn_digit(&mut self, row: usize, d: usize) {
         let bits = if row == 0 { &mut self.own.born } else { &mut self.own.stays };
         *bits ^= 1 << d;
+    }
+
+    // ---- machines made of gliders ---------------------------------------------------
+
+    /// The machine on the board, if it is one.
+    pub fn machine(&self) -> Option<&Machine> { if let Start::Wired(_, m) = &self.start { Some(m) } else { None } }
+
+    /// The page of machines, with the chosen one at work.
+    fn show_machine(&mut self) {
+        (self.page, self.quiet, self.shown, self.say, self.sure) = (Page::Machines, 0, 0, None, false);
+        (self.lent, self.leap, self.rule, self.world, self.on) = (None, None, LIFE, 0, 0);
+        self.set_machine();
+        self.again();
+    }
+
+    fn set_machine(&mut self) {
+        let m = BUILT.get(self.wired_at).map_or_else(|| self.wires.clone(), |b| b.machine());
+        (self.start, self.seed) = (Start::Wired(self.wired_at, Rc::new(m)), self.on as u32);
+    }
+
+    fn machines_key(&mut self, key: Key) {
+        let n = BUILT.len() + 1;
+        match key {
+            Key::Up => self.wired_at = (self.wired_at + n - 1) % n,
+            Key::Down => self.wired_at = (self.wired_at + 1) % n,
+            Key::Enter if self.wired_at + 1 < n || !self.wires.parts.is_empty() => {
+                (self.page, self.home, self.paused, self.speed) = (Page::Run, Page::Machines, false, USUAL + 2);
+                return self.again();
+            }
+            Key::Enter | Key::Char('e' | 'E') => return self.take_apart(),
+            Key::Char('n' | 'N') => return self.turn_night(),
+            Key::Char('?') => return self.open_keys(),
+            k if k.is_back() => {
+                self.page = Page::Show;
+                return self.preview(self.choice);
+            }
+            _ => return,
+        }
+        self.show_machine();
+    }
+
+    /// The switches that were pressed, now that no glider is in a mouth.
+    fn turn_switches(&mut self) {
+        let turning = std::mem::take(&mut self.turning);
+        let Some(m) = self.machine() else { return };
+        let (mut close, mut open) = (Vec::new(), Vec::new());
+        for p in m.parts.iter().filter(|p| matches!(p.does, Does::Input(i, _) if turning >> i & 1 == 1)) {
+            if p.shoots(self.on) { &mut open } else { &mut close }.extend(p.mouth());
+        }
+        self.turned = self.universe.age();
+        self.goal = None;
+        if !self.universe.change(&close, &open) {
+            self.on ^= turning;
+            self.say(TOO_BIG);
+        }
+    }
+
+    /// Generations until the answer is there, 0 if it is.
+    pub fn answer_in(&self) -> u64 {
+        let wait = self.machine().map_or(0, |m| m.settles());
+        if self.turning != 0 { wait } else { (self.turned + wait).saturating_sub(self.universe.age()) }
+    }
+
+    /// Any machine on the bench. A change makes it yours.
+    fn take_apart(&mut self) {
+        let Some(m) = self.machine().cloned() else { return };
+        if m != self.wires && !self.wires.parts.is_empty() && !std::mem::replace(&mut self.sure, true) {
+            return self.say("Your own machine would go. E again does it.");
+        }
+        (self.sure, self.wires_before) = (false, Vec::new());
+        if m != self.wires {
+            self.wires_before.push(std::mem::take(&mut self.wires));
+        }
+        self.wires = m;
+        self.hand = self.wires.parts.first().map_or((0, 0), |p| (p.x, p.y));
+        self.on_the_bench();
+    }
+
+    fn on_the_bench(&mut self) {
+        let eye = self.eye;
+        let first = self.page != Page::Bench;
+        (self.page, self.wired_at, self.on) = (Page::Bench, BUILT.len(), 0);
+        self.set_machine();
+        self.again();
+        (self.paused, self.follow, self.trailing) = (true, Follow::Nothing, false);
+        self.eye = if first { Eye { x: 0, y: 0, zoom: 0 } } else { eye };
+        self.keep_hand_in();
+    }
+
+    /// The camera follows the hand.
+    fn keep_hand_in(&mut self) {
+        let (x, y) = ((self.hand.0 * STEP) as i64, (self.hand.1 * STEP) as i64);
+        let (wide, high) = (self.eye.down(crate::screens::WIDE / 2 - 40), self.eye.down(SKY / 2 - 40));
+        self.eye.x = self.eye.x.clamp(x - wide, x + wide);
+        self.eye.y = self.eye.y.clamp(y - high, y + high);
+    }
+
+    /// The part under the hand.
+    pub fn part(&self) -> Option<usize> { self.wires.parts.iter().position(|p| (p.x, p.y) == self.hand) }
+
+    fn put_part(&mut self, kind: Does) {
+        let at = self.part();
+        let old = at.map(|i| self.wires.parts[i]);
+        let kind = match (old.map(|p| p.does), kind) {
+            (Some(Does::Input(a, not)), Does::Input(b, _)) if a == b => Does::Input(a, !not),
+            _ => kind,
+        };
+        let part = Part { does: kind, way: old.map_or(self.way, |p| p.way), x: self.hand.0, y: self.hand.1 };
+        self.change_wires(at, Some(part));
+    }
+
+    /// Take one away, and put another. If there is no room nothing changes.
+    fn change_wires(&mut self, away: Option<usize>, part: Option<Part>) {
+        let mut next = self.wires.clone();
+        if let Some(i) = away {
+            next.parts.remove(i);
+        }
+        if let Some(p) = part {
+            if !next.fits(&p) {
+                return self.say(if next.parts.len() >= PARTS { "That is as many parts as there can be." } else { "Too close to another part. Move a step away." });
+            }
+            next.parts.push(p);
+        }
+        self.wires_before.push(std::mem::replace(&mut self.wires, next));
+        if self.wires_before.len() > UNDO {
+            self.wires_before.remove(0);
+        }
+        self.wires_changed();
+    }
+
+    fn wires_changed(&mut self) {
+        self.on_the_bench();
+        let text = self.wires.text();
+        if !self.keep_wires {
+            self.say("Not saved: the machine that is kept can't be read.");
+        } else if self.shelf.write(MACHINE, text.as_bytes()).is_err() {
+            self.say("Your machine couldn't be saved.");
+        } else if let Some(i) = self.part().filter(|i| self.wires.runs_into(*i)) {
+            let s = if self.wires.parts[i].is_gun() { "Its gliders run into another part." } else { "Gliders run into it from the side." };
+            self.say(s);
+        }
+    }
+
+    fn bench_key(&mut self, key: Key) {
+        self.say = None;
+        let (x, y) = self.hand;
+        let mut to = |x: i32, y: i32| {
+            self.hand = (x.clamp(-FAR, FAR), y.clamp(-FAR, FAR));
+            self.keep_hand_in();
+        };
+        match key {
+            Key::Left => to(x - 1, y),
+            Key::Right => to(x + 1, y),
+            Key::Up => to(x, y - 1),
+            Key::Down => to(x, y + 1),
+            Key::Char('g' | 'G') => self.put_part(Does::Gun),
+            Key::Char(c @ ('a'..='c' | 'A'..='C')) => self.put_part(Does::Input(c.to_ascii_lowercase() as u8 - b'a', false)),
+            Key::Char('o' | 'O') => self.put_part(Does::Eater),
+            Key::Char('l' | 'L') => self.put_part(Does::Lamp),
+            Key::Char('t' | 'T' | ' ') => match self.part() {
+                Some(i) => {
+                    let p = self.wires.parts[i];
+                    self.way = p.way.next();
+                    self.change_wires(Some(i), Some(Part { way: self.way, ..p }));
+                }
+                None => self.way = self.way.next(),
+            },
+            Key::Char('d' | 'D' | '0') => match self.part() {
+                Some(i) => self.change_wires(Some(i), None),
+                None => self.say("Nothing here to take away."),
+            },
+            Key::Char('u' | 'U') => match self.wires_before.pop() {
+                Some(m) => {
+                    self.wires = m;
+                    self.wires_changed();
+                }
+                None => self.say("Nothing to undo."),
+            },
+            Key::Char('z' | 'Z') => {
+                self.eye.zoom = (self.eye.zoom + 1).min(2);
+                self.keep_hand_in();
+            }
+            Key::Char('x' | 'X') => {
+                self.eye.zoom = (self.eye.zoom - 1).max(-1);
+                self.keep_hand_in();
+            }
+            Key::Char('n' | 'N') => self.turn_night(),
+            Key::Char('?') => self.open_keys(),
+            Key::Enter if self.wires.parts.is_empty() => self.say("Put a gun first: G."),
+            Key::Enter => {
+                (self.page, self.home, self.paused, self.speed) = (Page::Run, Page::Machines, false, USUAL + 2);
+                self.again();
+            }
+            k if k.is_back() => self.show_machine(),
+            _ => {}
+        }
     }
 
     // ---- the library --------------------------------------------------------------
@@ -1465,6 +1757,7 @@ impl<S: Shelf> Desk<S> {
             Key::Char('n' | 'N') => self.turn_night(),
             Key::Char('m' | 'M' | '/') => self.open_library(),
             Key::Char('u' | 'U') => self.open_rules(),
+            Key::Char('k' | 'K') => self.show_machine(),
             Key::Char('i' | 'I') if !self.start_is_blank() => {
                 self.home = Page::Show;
                 (self.page, self.goal, self.speed) = (Page::Run, None, USUAL);
@@ -1513,6 +1806,8 @@ impl<S: Shelf> Desk<S> {
             Page::Rules => self.rules_key(key),
             Page::Make => self.make_key(key),
             Page::Sound => self.sound_key(key),
+            Page::Machines => self.machines_key(key),
+            Page::Bench => self.bench_key(key),
             Page::Keys => self.page = self.behind,
         }
         Action::Stay
@@ -1549,6 +1844,16 @@ impl<S: Shelf> Desk<S> {
             return self.say(format!("Stopped on the way, at {}.", say::short(self.universe.age())));
         }
         if self.eye_key(key) {
+            return;
+        }
+        if let (Some(m), Key::Char(c @ ('a'..='c' | 'A'..='C'))) = (self.machine(), key) {
+            let i = c.to_ascii_lowercase() as u8 - b'a';
+            if m.inputs() >> i & 1 == 0 {
+                return self.say(format!("This machine has no switch {}.", c.to_ascii_uppercase()));
+            }
+            // The cells follow at the right moment.
+            (self.on, self.turning) = (self.on ^ 1 << i, self.turning ^ 1 << i);
+            (self.seed, self.goal, self.paused) = (self.on as u32, None, self.stuck);
             return;
         }
         let w = crate::screens::WIDE;
@@ -1599,6 +1904,7 @@ impl<S: Shelf> Desk<S> {
                 self.again();
                 self.paused = false;
             }
+            Key::Char('w' | 'W') if self.machine().is_some() => self.say("A machine needs a world without edges."),
             Key::Char('w' | 'W') => {
                 self.world = (self.world + 1) % 5;
                 self.again();
@@ -1625,6 +1931,8 @@ impl<S: Shelf> Desk<S> {
             Key::Char('p' | 'P') => self.open_sound(),
             Key::Char('i' | 'I') => self.open_scope(),
             Key::Char('u' | 'U') => self.open_rules(),
+            Key::Char('k' | 'K') => self.show_machine(),
+            Key::Char('e' | 'E' | 'd' | 'D') if self.machine().is_some() => self.take_apart(),
             Key::Char('e' | 'E' | 'd' | 'D') => self.open_editor(),
             Key::Char('?') => self.open_keys(),
             k if k.is_back() && self.lent.is_some() => self.give_back(),
@@ -1637,6 +1945,9 @@ impl<S: Shelf> Desk<S> {
                 }
                 if self.home == Page::Rules {
                     return self.show_rule(Page::Rules);
+                }
+                if self.home == Page::Machines {
+                    return self.show_machine();
                 }
                 self.page = Page::Show;
                 self.quiet = 0;
@@ -1686,6 +1997,9 @@ impl<S: Shelf> Desk<S> {
         self.paused = true;
         let now = self.universe.age();
         if to < now {
+            if self.turned > 0 {
+                return self.say("Not back past a switch. R begins again.");
+            }
             if !self.universe.back(to) {
                 return self.say("The way back is not known.");
             }
@@ -1885,6 +2199,8 @@ impl<S: Shelf> Desk<S> {
     /// Generations a picture, and milliseconds a picture.
     pub fn rate(&self) -> (u64, usize) {
         match SPEEDS.get(self.speed) {
+            // As fast as it was, with half the pictures.
+            Some((1, ms)) if self.flashes() => (2, 2 * ms),
             Some(s) => *s,
             None => {
                 let last = SPEEDS[SPEEDS.len() - 1];

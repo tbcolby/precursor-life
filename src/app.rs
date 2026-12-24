@@ -60,6 +60,8 @@ pub struct App {
     /// Whoever has another loudspeaker takes the samples from its player.
     pub sound: Sound,
     clock: ticktimer_server::Ticktimer,
+    /// No generation before this time.
+    next: u64,
     /// Milliseconds the last picture took to make.
     spent: usize,
 }
@@ -79,6 +81,7 @@ impl App {
             network: Network::default(),
             door: None,
             sound: Sound::default(),
+            next: 0,
             spent: 0,
         }
     }
@@ -90,7 +93,8 @@ impl App {
 
     pub fn interval_ms(&self) -> usize {
         let ms = self.desk.interval_ms();
-        let ms = if self.glass.late() { ms.min(LATE_MS) } else { ms };
+        // What waits is shown soon. A picture that didn't fit goes on with the next one.
+        let ms = if self.glass.flashes() || self.glass.late() && !self.desk.playing() { ms.min(LATE_MS) } else { ms };
         // The pump waits after a picture is done, so what that took is part of the time.
         ms.saturating_sub(self.spent).max(LEAST_MS)
     }
@@ -98,6 +102,7 @@ impl App {
     pub fn on_key(&mut self, key: Key) -> Action {
         self.desk.clock(self.clock.elapsed_ms());
         let action = self.desk.on_key(key);
+        self.glass.all_at_once();
         // What takes memory goes first.
         self.see_to_the_sound();
         self.see_to_the_door();
@@ -148,7 +153,11 @@ impl App {
         let began = self.clock.elapsed_ms();
         self.desk.clock(began);
         let news = self.see_to_the_door();
-        let moved = self.desk.tick();
+        let moved = began >= self.next && self.desk.tick();
+        if began >= self.next {
+            // Not earlier only because a picture had to wait.
+            self.next = began + (self.desk.interval_ms() / 2) as u64;
+        }
         if self.see_to_the_sound() | moved || news || self.glass.late() {
             self.draw();
         }
@@ -191,6 +200,7 @@ impl App {
                 send(b, dark);
             }
         });
+        desk.pictured(&self.glass);
         let [light, dark] = &mut boxes;
         send(light, false);
         send(dark, true);

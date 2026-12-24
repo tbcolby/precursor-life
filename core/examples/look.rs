@@ -32,7 +32,10 @@ fn main() {
     let (mut now, mut boxes, mut dots, mut held) = (0u64, 0, 0, 0);
     // And played.
     let (mut band, mut sound) = (Band::default(), Vec::<i16>::new());
-    let mut show = |d: &mut Desk<Folder>, now: u64| {
+    let mut show = |d: &mut Desk<Folder>, now: u64, key: bool| {
+        if key {
+            g.all_at_once();
+        }
         band.hear(d.sounding(), d.score, d.sound);
         let from = sound.len();
         sound.resize((now * RATE as u64 / 1000) as usize, 0);
@@ -43,13 +46,14 @@ fn main() {
             dots += (a.x1 - a.x0) * (a.y1 - a.y0);
             paper.fill(a, if dark { Ink::Dark } else { Ink::Light });
         });
+        d.pictured(&g);
         held += g.late() as u32;
         assert!(paper == *g.shown());
         let r = (boxes, dots, held);
         (boxes, dots) = (0, 0);
         (r, g.shown().clone())
     };
-    let mut last = show(&mut d, now);
+    let mut last = show(&mut d, now, true);
     for s in &a[1..] {
         let (head, rest) = s.split_at(1);
         let keys: Vec<Key> = match head {
@@ -68,7 +72,7 @@ fn main() {
                     now += d.interval_ms() as u64;
                     d.clock(now);
                     d.tick();
-                    last = show(&mut d, now);
+                    last = show(&mut d, now, false);
                 }
                 continue;
             }
@@ -91,7 +95,7 @@ fn main() {
             now += 150;
             d.clock(now);
             d.on_key(k);
-            last = show(&mut d, now);
+            last = show(&mut d, now, true);
         }
     }
     let bytes = 2 * sound.len() as u32;

@@ -3,6 +3,7 @@
 
 use crate::best::CHALLENGE_CELLS;
 use crate::census::Kind;
+use crate::machines::{Does, Part, BUILT, FAR, INPUTS, PARTS, STEP};
 use crate::desk::{Desk, Page, Pick, Shelf, With, FILM, LIST, ROWS, SKY};
 use crate::library;
 use crate::universe::Gait;
@@ -34,7 +35,7 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     let style = Style { night: d.night, trail: d.trailing && d.page != Page::Draw, grid: d.page == Page::Draw };
     let seen = view::draw(p, &d.universe, &d.eye, SKY, style, &mut d.trail);
     if d.sounding() {
-        let top = if matches!(d.page, Page::Library | Page::Rules | Page::Make) { LIST } else { 0 };
+        let top = if d.listed() { LIST } else { 0 };
         d.score = Score::of(&seen, top / d.eye.dots(), d.universe.population());
         line(p, d, top);
     }
@@ -47,6 +48,9 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     }
     if d.page == Page::Scope {
         frames(p, d);
+    }
+    if d.machine().is_some() {
+        labels(p, d);
     }
     ruler(p, d);
     match d.page {
@@ -72,6 +76,11 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
             maker(d, p);
             made(d, p);
         }
+        Page::Machines => {
+            machines(d, p);
+            built(d, p);
+        }
+        Page::Bench => bench(d, p),
         Page::Draw | Page::Keys => editor(d, p),
     }
     if d.night {
@@ -174,7 +183,10 @@ fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
             let (from, to) = (d.from, d.goal.unwrap_or(0));
             if to < from { format!("Going back to {} ...", commas(to)) } else { format!("Going on to {} ...", commas(to)) }
         }
+        _ if d.machine().is_some() && !d.universe.is_empty() => answer(d),
         (_, Some(o)) if d.universe.seen_whole() => if d.rule == LIFE { o.text() } else { o.careful() },
+        _ if d.flashes() && !d.paused => if d.rate().0 == 2 { "It would flash: every second generation shows.".into() } else { "It would flash: some pictures are left out.".into() },
+        _ if d.in_strips() && !d.paused => "A lot at once: the picture changes in strips.".into(),
         _ if !d.paused && d.rate().0 > 32 => gait(d.universe.gait()),
         _ if d.universe.is_empty() => "Nobody here. Press E to draw.".into(),
         _ if d.rule != LIFE => {
@@ -195,6 +207,9 @@ fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     p.text(x, y, Face::Bold, Ink::Dark, &news);
     if d.progress().is_some() {
         hints(p, &gait(d.universe.gait()), "Any key stops.");
+    } else if let Some(m) = d.machine() {
+        let switches = ["", "A turns the switch   ", "", "A B turn the switches   "].get(m.inputs() as usize).copied().unwrap_or("A B C turn the switches   ");
+        hints(p, &format!("{switches}Space {}   + - speed", if d.paused { "go" } else { "stop" }), "E take it apart   Z X closer, farther   F all   Backspace back");
     } else if d.paused {
         hints(p, "Space go   , . one back, one on   < > a hundred   L leap", "I what is this?   E draw   S keep   Z X closer   ? all keys");
     } else {
@@ -479,6 +494,150 @@ fn numbers(mask: u16) -> String {
     }
 }
 
+/// The names of the inputs and what the lamps say, over the sky.
+fn labels<S: Shelf>(p: &mut Picture, d: &Desk<S>) {
+    let Some(m) = d.machine() else { return };
+    let (sky, ink) = if d.night { (Ink::Dark, Ink::Light) } else { (Ink::Light, Ink::Dark) };
+    let bench = d.page == Page::Bench;
+    let top = if d.listed() { LIST } else { 0 };
+    let at = |x: i64, y: i64| d.eye.around(WIDE, SKY, &Bounds { x0: x, y0: y, x1: x, y1: y }).map(|a| ((a.x0 + a.x1) / 2, (a.y0 + a.y1) / 2)).filter(|a| a.1 > top + 8 && a.1 < SKY - 8);
+    let place = |q: &Part| ((q.x * STEP) as i64, (q.y * STEP) as i64);
+    if bench {
+        // The ways of the streams, and all places near.
+        for g in m.parts.iter().filter(|q| q.is_gun()) {
+            let ((dx, dy), (x, y)) = (g.way.by(), place(g));
+            for t in (10..m.end(g) as i64 * STEP as i64 / 2).step_by(6 << d.eye.coarse()) {
+                if let Some((x, y)) = at(x + dx as i64 * t, y + dy as i64 * t) {
+                    p.fill(area(x, y, 1, 1), ink);
+                }
+            }
+        }
+        for (i, j) in (-FAR..=FAR).flat_map(|j| (-FAR..=FAR).map(move |i| (i, j))) {
+            if let Some((x, y)) = at((i * STEP) as i64, (j * STEP) as i64) {
+                p.fill(area(x - 1, y, 3, 1), ink);
+                p.fill(area(x, y - 1, 1, 3), ink);
+            }
+        }
+    }
+    for q in &m.parts {
+        let b = q.bounds();
+        let (text, big) = match q.does {
+            Does::Input(i, not) => (format!("{}{}", if not { "not " } else { "" }, (b'A' + i) as char), false),
+            Does::Lamp if bench => ("lamp".into(), false),
+            Does::Lamp => ((if q.is_lit(|x, y| d.universe.get(x, y)) { "1" } else { "0" }).into(), true),
+            _ => continue,
+        };
+        let Some((x, y)) = at((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2) else { continue };
+        let face = if big { Face::Bold } else { Face::Small };
+        let (w, h) = (Picture::width(&text, face), face.height());
+        // Beside the part: a lamp behind the eater, a name over the gun or below it.
+        let (dx, dy) = q.way.by();
+        let (hx, hy) = (((b.x1 - b.x0) >> d.eye.coarse()) as i32 * d.eye.dots() / 2, ((b.y1 - b.y0) >> d.eye.coarse()) as i32 * d.eye.dots() / 2);
+        let (x, y) = if q.is_gun() { (x, y - dy * (hy + 8)) } else { (x + dx * (hx + 10), y + dy * (hy + 6)) };
+        let a = area((x - w / 2 - 4).clamp(0, WIDE - w - 8), (y - h / 2 - 3).clamp(top, SKY - h - 6), w + 8, h + 5);
+        let lit = big && text == "1";
+        p.fill(a, if lit { ink } else { sky });
+        p.text(a.x0 + 4, a.y0 + 3, face, if lit { sky } else { ink }, &text);
+        if big {
+            p.frame(a, 1, ink);
+        }
+    }
+    if bench {
+        let (x, y) = ((d.hand.0 * STEP) as i64, (d.hand.1 * STEP) as i64);
+        if let Some((x, y)) = at(x, y) {
+            let way = d.part().map_or(d.way, |i| m.parts[i].way).by();
+            p.frame(area(x - 9, y - 9, 19, 19), 1, sky);
+            p.frame(area(x - 8, y - 8, 17, 17), 2, ink);
+            // Which way it looks.
+            for t in 9..18 {
+                p.fill(area(x + way.0 * t - 1, y + way.1 * t - 1, 3, 3), ink);
+            }
+        }
+    }
+}
+
+/// What the switches and the lamps say, in one line.
+fn answer<S: Shelf>(d: &Desk<S>) -> String {
+    let Some(m) = d.machine() else { return String::new() };
+    let on = |i: usize| d.on >> i & 1;
+    let used: Vec<usize> = (0..INPUTS).filter(|i| m.inputs() >> i & 1 == 1).collect();
+    let mut lamps: Vec<char> = m.lamps().map(|q| if q.is_lit(|x, y| d.universe.get(x, y)) { '1' } else { '0' }).collect();
+    lamps.reverse();
+    let lamps: String = lamps.into_iter().collect();
+    if used.is_empty() {
+        return if lamps.is_empty() { format!("{}: no switch and no lamp.", d.start.name()) } else { format!("Gliders so far: {}.", commas(d.universe.age() / 30)) };
+    }
+    let sum = matches!(d.start, Start::Wired(i, _) if BUILT.get(i).is_some_and(|b| b.sum));
+    let asked = if sum { used.iter().map(|i| on(*i).to_string()).collect::<Vec<_>>().join(" + ") } else { used.iter().map(|i| format!("{} is {}", (b'A' + *i as u8) as char, on(*i))).collect::<Vec<_>>().join(", ") };
+    match d.answer_in() {
+        0 if lamps.is_empty() => format!("{asked}. It has no lamp."),
+        0 if sum => format!("{asked} = {lamps}{}", if lamps.starts_with('1') { format!(", in binary: {}", u8::from_str_radix(&lamps, 2).unwrap_or(0)) } else { String::new() }),
+        0 => format!("{asked}: {lamps}"),
+        n => format!("{asked}: wait, the news flies {} more.", commas(n)),
+    }
+}
+
+/// The list of machines.
+fn machines<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let top = area(0, 0, WIDE, LIST);
+    p.fill(top, Ink::Light);
+    p.fill(area(0, LIST - 1, WIDE, 1), Ink::Dark);
+    p.fill(area(0, 23, WIDE, 1), Ink::Dark);
+    p.text(LEFT, 7, Face::Bold, Ink::Dark, "Machines made of gliders");
+    let from = d.wired_at.saturating_sub(ROWS - 1);
+    let own = if d.wires.parts.is_empty() { "nothing yet".into() } else { format!("{} parts", d.wires.parts.len()) };
+    let all = BUILT.iter().map(|b| (b.name, b.about.to_string())).chain([("Your own machine", own)]);
+    for (i, (name, about)) in all.enumerate().skip(from).take(ROWS) {
+        let y = 25 + (i - from) as i32 * 15;
+        p.text(LEFT, y + 1, if i == d.wired_at { Face::Bold } else { Face::Small }, Ink::Dark, name);
+        p.right(RIGHT, y + 1, Face::Small, Ink::Dark, &about);
+        if i == d.wired_at {
+            p.fill(area(0, y - 1, WIDE, 15), Ink::Flip);
+        }
+    }
+    if d.night {
+        p.fill(top, Ink::Flip);
+    }
+}
+
+/// The chosen machine, in words.
+fn built<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let b = BUILT.get(d.wired_at);
+    p.text(LEFT, SKY + 5, Face::Big, Ink::Dark, b.map_or("Your own machine", |b| b.name));
+    let empty = d.wires.parts.is_empty();
+    let how = match &d.say {
+        Some((s, _)) => s.as_str(),
+        None => b.map_or(if empty { "An empty bench. Wire something nobody has." } else { "Wired by you." }, |b| b.how),
+    };
+    p.text(LEFT, SKY + 27, Face::Bold, Ink::Dark, how);
+    p.text(LEFT, SKY + 40, Face::Small, Ink::Dark, "A gun is a stream of gliders, and a stream is a 1.");
+    p.text(LEFT, SKY + 52, Face::Small, Ink::Dark, "Where two streams cross, both are gone.");
+    let enter = if b.is_none() && empty { "Enter begin" } else { "Enter run it   E take it apart" };
+    hints(p, &format!("\u{2191} \u{2193} choose   {enter}"), "Backspace back");
+}
+
+/// The bench: what is under the hand, and what to do.
+fn bench<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let y = SKY + 7;
+    let here = match d.part().map(|i| d.wires.parts[i].does) {
+        None if d.wires.parts.is_empty() => "An empty bench. G puts a gun.".into(),
+        None => "Nothing here.".into(),
+        Some(Does::Gun) => "A gun. It never stops.".into(),
+        Some(Does::Input(i, not)) => {
+            let c = (b'A' + i) as char;
+            format!("Shoots while {c} is {}. {c} again: the other way.", if not { "off" } else { "on" })
+        }
+        Some(Does::Eater) => "An eater. It ends a stream.".into(),
+        Some(Does::Lamp) => "A lamp. It is 1 while gliders come.".into(),
+    };
+    let text = d.say.as_ref().map_or(here, |s| s.0.clone());
+    p.text(LEFT, y, Face::Bold, Ink::Dark, &text);
+    for (i, s) in ["G gun   A B C gun with a switch   O eater   L lamp", "T turn   D take away   U undo   arrows go to a place", "Streams that cross are both gone: that is all the logic."].iter().enumerate() {
+        p.text(LEFT, y + 17 + 13 * i as i32, Face::Small, Ink::Dark, s);
+    }
+    hints(p, &format!("Enter run it   Z X closer, farther   {} of {PARTS} parts", d.wires.parts.len()), "Kept by itself. Backspace back");
+}
+
 /// What the chosen rule says, in words.
 fn world<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
     let own = worlds::get(d.world_at);
@@ -614,7 +773,7 @@ fn show<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         if i == d.choice as i32 { p.disc(x, y, 3, Ink::Dark) } else { p.fill(area(x, y, 2, 2), Ink::Dark) }
     }
     let a = if blank { "Enter draw" } else { "Enter watch it closely" };
-    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw{}", if d.start_is_blank() { "" } else { "   P with sound" }), "M library   U other rules   ? all keys   Backspace leave");
+    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw{}", if d.start_is_blank() { "" } else { "   P with sound" }), "M library   K machines   U other rules   ? all keys");
     // The film has captions.
     if d.start == Start::Film {
         let text = match FILM.scene(d.shown).2 {
@@ -684,14 +843,14 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
         ("P", "play it: sound, how loud and how fast"),
     ]),
     ("Camera", &[
-        ("Z X", "closer, farther"),
-        ("arrows", "look around"),
+        ("Z X arrows", "closer, farther, look around"),
         ("F", "see everything, and stay with it"),
         ("T", "dots where something once lived"),
         ("N", "night or day"),
     ]),
     ("World", &[
         ("U", "other rules, and make your own"),
+        ("K", "machines made of gliders: logic, and an adder"),
         ("W", "edges: none, touching, walls, ring, twisted"),
         ("E", "draw"),
         ("I", "the microscope: what is on the board?"),

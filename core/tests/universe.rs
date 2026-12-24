@@ -178,3 +178,35 @@ fn a_rest_changes_nothing() {
         assert_eq!(a.age(), to / 2);
     }
 }
+
+/// Stepping aside for a moment changes nothing: not the cells, not what becomes of them.
+#[test]
+fn it_comes_back_as_it_was() {
+    let mut d = Dice(seed(171));
+    let mut seen = BTreeMap::new();
+    for round in 0..120 {
+        let rule = life_core::rule::Rule::read(["B3/S23", "B2/S/3", "B2/S345/4", "B36/S23"][round % 4]).unwrap();
+        let walls = (rule.kinds > 2 || d.roll(2) == 0).then(|| life_core::grid::Grid::new(rule, life_core::field::Edge::Torus).walls());
+        let start = p(&d.board().iter().copied().map(|(x, y)| (x.rem_euclid(160), y.rem_euclid(200))).collect::<Vec<_>>());
+        let (mut a, mut b) = (Universe::new(), Universe::new());
+        for u in [&mut a, &mut b] {
+            u.set_rule(rule);
+            assert!(u.begin(start.clone(), walls));
+            u.short = round as u64 % 3 * 1500;
+        }
+        for _ in 0..5 {
+            let to = a.age() + d.roll(300) as u64;
+            go(&mut a, to, 50_000);
+            go(&mut b, to, 50_000);
+            let (before, engine) = (b.pack().map(|p| p.blocks().to_vec()), format!("{:?}", b.engine()));
+            assert!(before == a.pack().map(|p| p.blocks().to_vec()), "different already: {} {engine} at {to} walls {}", rule.text(), walls.is_some());
+            assert_eq!(b.aside(|| 7), 7);
+            assert!(before == b.pack().map(|p| p.blocks().to_vec()), "stepping aside: {} {engine} at {to}", rule.text());
+            *seen.entry(format!("{:?}", b.engine())).or_insert(0) += 1;
+            assert_eq!((a.age(), a.population()), (b.age(), b.population()), "{} at {to}", rule.text());
+            assert!(a.pack().map(|p| p.blocks().to_vec()) == b.pack().map(|p| p.blocks().to_vec()), "{} at {to}", rule.text());
+        }
+    }
+    println!("{seen:?}");
+    assert!(seen.len() >= 2);
+}

@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use life_core::desk::{Desk, Shelf};
 use life_core::sound::Band;
 
+use crate::helper::Helper;
+
 /// The band, shared with whoever has a loudspeaker. A page in a browser can take its
 /// samples from here, 8,000 a second: [`Player::render`].
 #[derive(Clone, Default)]
@@ -55,7 +57,7 @@ impl Sound {
             self.thread = None;
         } else if on && self.thread.is_none() {
             self.seen.1 = now;
-            self.thread = Speaker::start(&self.player);
+            self.thread = desk.universe.aside(|| Speaker::start(&self.player));
         }
         let mut band = self.player.band();
         band.hear(on, desk.score, desk.sound);
@@ -80,7 +82,7 @@ impl Sound {
 /// The thread. It ends when this is dropped.
 struct Speaker {
     stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    thread: Option<Helper>,
 }
 
 /// Where there is no codec nobody plays: the desk says so, and the line goes all the same.
@@ -94,8 +96,8 @@ impl Speaker {
     fn start(player: &Player) -> Option<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (flag, player) = (stop.clone(), player.clone());
-        let thread = std::thread::Builder::new().stack_size(speaker::STACK).spawn(move || speaker::feed(&player, &flag));
-        Some(Self { stop, thread: Some(thread.ok()?) })
+        let thread = Helper::start(speaker::STACK, move || speaker::feed(&player, &flag));
+        Some(Self { stop, thread: Some(thread?) })
     }
 }
 
@@ -104,7 +106,7 @@ impl Drop for Speaker {
     fn drop(&mut self) {
         self.stop.store(true, SeqCst);
         if let Some(t) = self.thread.take() {
-            t.join().ok();
+            t.join();
         }
     }
 }

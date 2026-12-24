@@ -1,5 +1,15 @@
 # Changes
 
+## 0.8.0: Machines
+
+- **Logic made of gliders.** Press `K`. A gun is a stream of gliders, and a stream is a 1. Where two streams cross, both are gone. That is all there is, and it is enough: a clock, NOT, NOR, OR, AND, XOR, a half adder, and an adder of 27 guns that works out 1 + 1 + 1. `A` `B` `C` turn the switches while it runs, a lamp says 1 or 0, and the line below says how long the news still flies. The adder needs up to 1,860 generations for an answer: 19 seconds at speed 9, in an emulator at one instruction a cycle.
+- **Take them apart, wire your own.** `E` puts a machine on the bench. Everything has its place there, 30 cells from the next, and wherever two streams cross they cross cleanly. `G` puts a gun, `A` `B` `C` a gun with a switch (twice: the other way round), `O` an eater, `L` a lamp, `T` turns, `D` takes away, `U` undoes. The dots show where the streams will fly. Your machine is kept by itself.
+- **Fixed: worlds with edges that touch lost births.** Since 0.2, what came in over an edge where nothing had been before could go wrong, mostly for a few things in a large world. A test with small things and large worlds now watches it.
+- **Crowded worlds are smoother.** They open closer, and when a picture is too much to paint at once it comes in strips, and the screen says so. Measured in an emulator at one instruction a cycle, with sound: six to eight new pictures a second in all of them, where it was two to five. In strips, a picture is about half of the sky.
+- **Rules of your own can't flash either.** A world that would turn bright and dark all the time shows every second generation, just as fast, and says so.
+- **Less memory, honestly counted.** Until now only what the app asked for was counted, and on a Mac. Now the pages that Xous has really given it are, in the emulator: 272 KB at the worst moment that was tried, the threads for sound and for files included, on top of the 80 that are there before Life begins. 0.7 took about 350 with sound, not the 294 it said.
+- Everything from 0.1 to 0.7 opens.
+
 ## 0.7.0: Sound
 
 - **The pulse of a universe as music.** Press `P`. A line goes over the sky from left to right, and what lives under it sounds: small bells, high above and low below. Under them beats a heart, and the more cells are alive, the higher its tone. A mark on the line shows each tone as it sounds. Glider guns keep a rhythm, spirals roll, and a soup slowly comes to rest.

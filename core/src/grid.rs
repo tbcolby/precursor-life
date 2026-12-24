@@ -99,6 +99,19 @@ impl Grid {
 
     pub fn pack(&self) -> Pack { packed(&self.now) }
 
+    /// Give back one of the two halves while `make` runs, the one further up in the memory:
+    /// only the present counts between two generations.
+    pub fn aside<T>(self, make: impl FnOnce() -> T) -> (Self, T) {
+        let Self { mut now, mut then, rule, edge, population } = self;
+        if now.as_ptr() > then.as_ptr() {
+            *then = *now;
+            core::mem::swap(&mut now, &mut then);
+        }
+        drop(then);
+        let made = make();
+        (Self { now, then: empty(), rule, edge, population }, made)
+    }
+
     pub fn bytes(&self) -> usize { 2 * core::mem::size_of::<[Rows; LAYERS]>() }
 
     fn count(&mut self) { self.population = self.now[0].iter().flatten().map(|w| w.count_ones()).sum(); }

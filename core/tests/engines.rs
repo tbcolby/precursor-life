@@ -68,6 +68,28 @@ fn worlds_with_walls_agree() {
     }
 }
 
+/// Little in a large world: what crosses an edge arrives where nothing was before.
+#[test]
+fn small_things_cross_the_walls() {
+    let mut d = Dice(seed(4));
+    for round in 0..100 {
+        let (w, h) = if d.roll(2) == 0 { (160, 200) } else { (40 + d.roll(160) as i32, 40 + d.roll(160) as i32) };
+        let edge = EDGES[d.roll(4) as usize];
+        let rule = if d.roll(4) > 0 { LIFE } else { d.rule(2) };
+        let (ox, oy) = (d.roll(w as u32) as i32, d.roll(h as u32) as i32);
+        let mut c: BTreeMap<(i32, i32), u8> = (0..25).map(|_| (((ox + d.roll(9) as i32) % w, (oy + d.roll(9) as i32) % h), 1)).collect();
+        let mut f = Field::new(300);
+        f.set_rule(rule);
+        f.set_walls(Some(Walls { w, h, edge }));
+        c.keys().for_each(|&(x, y)| f.set(x, y, true).unwrap());
+        for g in 0..120 {
+            f.step().unwrap();
+            c = walled(rule, &c, w, h, edge);
+            assert!(cells(&f.pack()).iter().eq(c.keys()), "round {round}: {w} by {h}, {edge:?}, {}, generation {g}", rule.text());
+        }
+    }
+}
+
 /// Random steps of random lengths, with so few nodes that it has to collect.
 fn hash_agrees(part: u64, room: usize) {
     let mut d = Dice(seed(part));

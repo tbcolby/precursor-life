@@ -4,6 +4,7 @@ use precursor_appkit_core::entropy::{below, SimRng};
 
 use std::rc::Rc;
 
+use crate::machines::{self, Machine};
 use crate::files::What;
 use crate::hash::{Hash, Stop};
 use crate::library;
@@ -36,6 +37,9 @@ pub enum Start {
     World(usize),
     /// Random cells under a rule you made.
     Own(Rule),
+    /// Logic made of gliders: one of [`machines::BUILT`], or the one after them: yours.
+    /// The seed says which switches are on.
+    Wired(usize, Rc<Machine>),
 }
 
 impl Start {
@@ -50,6 +54,7 @@ impl Start {
             Start::Mine(name, _) => name,
             Start::World(i) => worlds::get(*i).map_or("", |w| w.name),
             Start::Own(_) => "Your own rule",
+            Start::Wired(i, _) => machines::BUILT.get(*i).map_or("Your own machine", |m| m.name),
         }
     }
 
@@ -64,6 +69,7 @@ impl Start {
             Start::Mine(..) => "from your own shelf",
             Start::World(i) => worlds::get(*i).map_or("", |w| w.about.trim_end_matches('.')),
             Start::Own(_) => "nobody may have seen this before",
+            Start::Wired(i, _) => machines::BUILT.get(*i).map_or("wired by you", |m| m.about),
         }
     }
 
@@ -95,6 +101,7 @@ impl Start {
             Start::Snowflake => Pack::from_cells(snowflake(seed, mid)),
             Start::World(i) => worlds::get(*i).map(|w| w.cells(seed)).unwrap_or_default(),
             Start::Own(_) => worlds::soup(20, seed),
+            Start::Wired(_, m) => m.cells(seed as u8),
         }
     }
 }

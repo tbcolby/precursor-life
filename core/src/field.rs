@@ -169,6 +169,9 @@ impl Field {
         ok
     }
 
+    /// Tiles it may have.
+    pub fn most(&self) -> usize { self.most }
+
     pub fn set_rule(&mut self, r: Rule) {
         self.rule = r;
         self.wake();
@@ -393,23 +396,25 @@ impl Field {
         if self.age % 32 == 31 {
             self.tidy();
         }
+        // What comes in from the opposite edge has to be there before room is made: something
+        // may be born from it where there is no tile yet.
+        if let Some(w) = self.walls {
+            self.wake();
+            if w.edge != Edge::Dead {
+                self.border(w).inspect_err(|_| self.cut())?;
+            }
+        }
         // Room for what may be born outside. A birth there needs three cells at
         // the edge between them, so a tile that has any looks after its own sides;
         // corners come from the tiles beside.
         for round in 0..2 {
             let r = self.make_room();
             if round == 1 {
-                r?;
+                r.inspect_err(|_| self.cut())?;
             } else if r.is_ok() {
                 break;
             } else {
                 self.tidy();
-            }
-        }
-        if let Some(w) = self.walls {
-            self.wake();
-            if w.edge != Edge::Dead {
-                self.border(w)?;
             }
         }
         let (now, then, walled) = (self.now, 1 - self.now, self.walls.is_some());
