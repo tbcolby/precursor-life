@@ -5,27 +5,27 @@
 pub const WIDE: usize = 96;
 
 pub struct Pulse {
-    past: [u32; WIDE],
+    past: [f32; WIDE],
     /// Columns written, ever.
     n: usize,
     /// What a full column stands for.
-    top: u32,
+    top: f32,
 }
 
 impl Default for Pulse {
-    fn default() -> Self { Self { past: [0; WIDE], n: 0, top: 8 } }
+    fn default() -> Self { Self { past: [0.0; WIDE], n: 0, top: 8.0 } }
 }
 
 impl Pulse {
     pub fn push(&mut self, population: u64) {
-        let v = population.min(u32::MAX as u64) as u32;
+        let v = population as f32;
         self.past[self.n % WIDE] = v;
         self.n += 1;
         // At the start of every round the scale fits what the chart shows, so a
         // crowd at the beginning doesn't flatten the rest for ever.
         if v > self.top || self.n % WIDE == 0 {
-            let most = self.past.iter().take(self.n).copied().max().unwrap_or(v);
-            self.top = most.saturating_add(most / 4).max(8);
+            let most = self.past.iter().take(self.n).copied().fold(v, f32::max);
+            self.top = (most * 1.25).max(8.0);
         }
     }
 
@@ -37,7 +37,8 @@ impl Pulse {
         if self.n < 2 || x >= self.n.min(WIDE) || (self.n >= WIDE && (x + WIDE - at) % WIDE < 3) {
             return None;
         }
-        Some((self.past[x] as u64 * full as u64).div_ceil(self.top as u64).min(full as u64) as u32)
+        let h = (self.past[x] / self.top * full as f32) as u32;
+        Some(h.max((self.past[x] > 0.0) as u32).min(full))
     }
 }
 
@@ -56,6 +57,10 @@ mod tests {
         assert!(p.column(0, 16) > Some(3), "the crowd at the beginning is forgotten");
         p.push(u64::MAX);
         assert!((0..WIDE).filter_map(|x| p.column(x, 16)).all(|h| h <= 16));
+        // Billions are still told apart.
+        p = Pulse::default();
+        (1..60).for_each(|i| p.push(i * 1_000_000_000_000));
+        assert!(p.column(58, 32) > p.column(20, 32).map(|h| h + 5));
         p = Pulse::default();
         (0..WIDE).for_each(|_| p.push(0));
         assert!((0..WIDE).all(|x| p.column(x, 16).unwrap_or(0) == 0));

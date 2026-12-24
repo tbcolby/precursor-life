@@ -19,8 +19,8 @@ fn check(part: u64) {
         let (w, h) = (40 + d.roll(300) as i32, 40 + d.roll(380) as i32);
         let mut field = Universe::new();
         assert!(field.begin(p.clone(), None));
-        let mut hash = Universe::new();
-        hash.begin_with(Hash::from_pack(&p, 9000).unwrap());
+        let hash = Universe::from_hash(Hash::from_pack(&p, 9000).unwrap());
+        assert_eq!((field.engine(), hash.each_tile(|_, _, _| ())), (Engine::Field, false));
         let (a, b) = (map(&field, &v, w, h), map(&hash, &v, w, h));
         // Every dot is dark just when something lives in its square.
         let s = v.cells(w, h);

@@ -468,6 +468,60 @@ impl Hash {
         sums.last().copied().unwrap_or(0)
     }
 
+    /// Where most of it is: a twelfth of the cells may be beyond, on every side.
+    pub fn body(&self) -> Option<Bounds> {
+        let all = self.bounds()?;
+        // Cells below each node. Rounded: it is only for the camera.
+        let mut below = vec![0f32; self.nodes.len()];
+        for i in self.there() {
+            let n = self.node(i);
+            below[i as usize] = if n.level == LEAF {
+                n.kid.iter().map(|q| q.count_ones() as f32).sum()
+            } else {
+                n.kid.iter().map(|k| below[*k as usize]).sum()
+            };
+        }
+        let half = 1i64 << (self.level() - 1);
+        // Halve again and again, and keep to the half in which the twelfth ends.
+        let side = |across: bool, far: bool| {
+            let (mut now, mut l, mut at) = (vec![(self.root, 1f32)], self.level(), 0i64);
+            let mut spare = below[self.root as usize] / 12.0;
+            while l > LEAF {
+                l -= 1;
+                let e = self.empty[l as usize];
+                let pick = |second: bool| {
+                    let mut v: Vec<(u16, f32)> = Vec::new();
+                    for (n, times) in &now {
+                        let k = self.kids(*n);
+                        let two = if across { [k[second as usize], k[2 + second as usize]] } else { [k[2 * second as usize], k[1 + 2 * second as usize]] };
+                        v.extend(two.into_iter().filter(|&n| n != e).map(|n| (n, *times)));
+                    }
+                    v.sort_unstable_by_key(|n| n.0);
+                    v.dedup_by(|b, a| {
+                        let same = a.0 == b.0;
+                        if same {
+                            a.1 += b.1;
+                        }
+                        same
+                    });
+                    v
+                };
+                let near = pick(far);
+                let sum: f32 = near.iter().map(|(n, times)| below[*n as usize] * times).sum();
+                let second = sum <= spare;
+                if second {
+                    spare -= sum;
+                }
+                now = if second { pick(!far) } else { near };
+                at += ((second != far) as i64) << l;
+            }
+            at - half
+        };
+        let (x0, x1, y0, y1) = (side(true, false), side(true, true) + 7, side(false, false), side(false, true) + 7);
+        let (mx, my) = ((x1 - x0) / 10, (y1 - y0) / 10);
+        Some(Bounds { x0: all.x0.max(x0 - mx), y0: all.y0.max(y0 - my), x1: all.x1.min(x1 + mx), y1: all.y1.min(y1 + my) })
+    }
+
     /// Different squares in the universe now: how much order there is.
     pub fn variety(&self) -> usize { self.there().len() }
 

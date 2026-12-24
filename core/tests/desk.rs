@@ -48,6 +48,11 @@ fn listed(t: &str) -> Cells { t.lines().map(|l| l.split_once(' ').unwrap()).map(
 
 const LEFT: char = '\u{2190}';
 const RIGHT: char = '\u{2192}';
+/// From the film to the R-pentomino, and watch it.
+fn five(d: &mut Desk<Mem>) {
+    keys(d, &format!("{}\r", RIGHT.to_string().repeat(6)));
+    assert_eq!((d.start.name(), d.universe.population()), ("R-pentomino", 5));
+}
 const DOWN: char = '\u{2193}';
 
 // ---- what 0.1.0 kept ------------------------------------------------------------
@@ -106,11 +111,20 @@ fn keep_the_saves_of_this_version() {
 }
 
 #[test]
-fn everything_kept_by_0_2_opens() {
-    let m = with(&[("best", include_bytes!("saves/0.2.0/best")), ("drawing", include_bytes!("saves/0.2.0/drawing")), ("looks", include_bytes!("saves/0.2.0/looks"))]);
-    let d = desk(&m);
-    assert_eq!((d.best.random, d.best.drawing, d.best.cells, d.night), (4213, 1875, 7, false));
-    assert_eq!(common::cells(&d.drawing.as_ref().unwrap().0), listed(include_str!("saves/0.2.0/cells.txt")));
+fn everything_kept_by_later_ones_opens() {
+    macro_rules! kept {
+        ($v:literal, $f:literal) => {
+            &include_bytes!(concat!("saves/", $v, "/", $f))[..]
+        };
+    }
+    for (best, drawing, looks, cells) in [
+        (kept!("0.2.0", "best"), kept!("0.2.0", "drawing"), kept!("0.2.0", "looks"), kept!("0.2.0", "cells.txt")),
+        (kept!("0.3.0", "best"), kept!("0.3.0", "drawing"), kept!("0.3.0", "looks"), kept!("0.3.0", "cells.txt")),
+    ] {
+        let d = desk(&with(&[("best", best), ("drawing", drawing), ("looks", looks)]));
+        assert_eq!((d.best.random, d.best.drawing, d.best.cells, d.night), (4213, 1875, 7, false));
+        assert_eq!(common::cells(&d.drawing.as_ref().unwrap().0), listed(std::str::from_utf8(cells).unwrap()));
+    }
 }
 
 #[test]
@@ -146,7 +160,8 @@ fn drawings_survive_wherever_they_are() {
 #[test]
 fn back_and_forward_with_keys() {
     let mut d = desk(&Mem::default());
-    keys(&mut d, "\r9");
+    five(&mut d);
+    keys(&mut d, "9");
     while d.universe.age() < 1500 {
         d.tick();
     }
@@ -177,14 +192,106 @@ fn a_record_is_kept_once_and_for_the_right_run() {
     }
     assert_eq!((d.best.drawing, d.best.cells, d.record), (1103, 5, true));
     assert_eq!(desk(&m).best, d.best);
-    // The same film on the opening page is no record of yours.
+    // The same as one of the patterns is no record of yours.
     let m = Mem::default();
     let mut d = desk(&m);
-    keys(&mut d, "\r9");
+    five(&mut d);
+    keys(&mut d, "9");
     while d.universe.outcome().is_none() {
         d.tick();
     }
     assert_eq!((d.best.drawing, d.best.random, d.record), (0, 0, false));
+}
+
+// ---- leaps ------------------------------------------------------------
+
+/// Ticks until it stops, as the shell would. Every one is short.
+fn arrive(d: &mut Desk<Mem>, now: &mut u64, most: u32) -> u32 {
+    for n in 0..most {
+        if d.goal.is_none() {
+            return n;
+        }
+        *now += 50;
+        d.clock(*now);
+        d.tick();
+    }
+    panic!("not there after {most} ticks: {}", d.universe.age());
+}
+
+#[test]
+fn a_gun_leaps_a_million_generations() {
+    let (mut d, mut now) = (desk(&Mem::default()), 0);
+    keys(&mut d, &format!("{}\r ", RIGHT.to_string().repeat(3)));
+    assert_eq!(d.start.name(), "Gosper Gun");
+    let from = d.universe.age();
+    keys(&mut d, "l\r");
+    let ticks = arrive(&mut d, &mut now, 2000);
+    assert_eq!(d.universe.age(), from + 1_000_000);
+    // Every 30 generations a glider of five more: held against the count after 30 steps.
+    let n = d.universe.population();
+    let say = d.say.clone().unwrap().0;
+    println!("LEAP gun: {ticks} ticks, {n} alive, {say:?}");
+    assert!(say.starts_with("1 million generations in leaps: "), "{say}");
+    keys(&mut d, ".");
+    arrive(&mut d, &mut now, 100);
+    (0..29).for_each(|_| {
+        keys(&mut d, ".");
+        arrive(&mut d, &mut now, 100);
+    });
+    assert_eq!(d.universe.population(), n + 5);
+    // Typed: twelve more. And back to the beginning.
+    keys(&mut d, "l12\r");
+    arrive(&mut d, &mut now, 100);
+    assert_eq!(d.universe.age(), from + 1_000_042);
+    d.go_to(0);
+    arrive(&mut d, &mut now, 1000);
+    assert_eq!((d.universe.age(), d.universe.population()), (0, 36));
+}
+
+/// Chaos: it says so, any key stops it, and it goes on from there.
+#[test]
+fn what_cannot_leap_says_so() {
+    let (mut d, mut now) = (desk(&Mem::default()), 0);
+    keys(&mut d, &format!("{}\r l\r", RIGHT.to_string().repeat(2)));
+    assert_eq!(d.start.name(), "Random soup");
+    let mut seen = std::collections::BTreeSet::new();
+    let mut p = Picture::new(screens::WIDE, 503);
+    for _ in 0..40 {
+        now += 50;
+        d.clock(now);
+        d.tick();
+        screens::draw(&mut d, &mut p);
+        seen.insert(format!("{:?}", d.universe.gait()).split('(').next().unwrap().to_string());
+        assert!(d.progress().is_some());
+    }
+    println!("GAITS {seen:?} {:?}", d.progress());
+    assert!(seen.contains("Chaos"));
+    let at = d.universe.age();
+    keys(&mut d, "z");
+    assert_eq!((d.goal, d.progress(), d.universe.age(), d.paused), (None, None, at, true));
+    assert!(d.say.clone().unwrap().0.starts_with("Stopped on the way"));
+}
+
+#[test]
+fn faster_and_faster() {
+    let (mut d, mut now) = (desk(&Mem::default()), 0);
+    // The gun, then + as often as there are speeds, a few pictures at each.
+    keys(&mut d, &format!("{}\r9", RIGHT.to_string().repeat(3)));
+    let mut worst = 0;
+    for _ in 0..60 {
+        keys(&mut d, "+");
+        for _ in 0..12 {
+            now += 60;
+            d.clock(now);
+            d.tick();
+            worst = worst.max(d.universe.bytes());
+        }
+    }
+    println!("FASTER: generation {}, {} alive, {:?}, {worst} bytes, says {:?}", d.universe.age(), d.universe.population(), d.universe.gait(), d.say);
+    assert!(d.universe.age() > 100_000_000_000_000);
+    let mut p = Picture::new(screens::WIDE, 503);
+    keys(&mut d, "f");
+    screens::draw(&mut d, &mut p);
 }
 
 // ---- random keys, and flashing ------------------------------------------------------------
@@ -234,8 +341,9 @@ fn mash(part: u64, letters: &str, gap: u32) {
     let mut paper = Picture::new(screens::WIDE, 503);
     let mut judge = Judge::default();
     let (mut now, mut held, mut shown, mut most, mut left) = (0u64, 0, 0, 0, 0);
-    let mut pages = [0; 4];
+    let mut pages = [0; 5];
     for n in 0..12_000 {
+        d.clock(now);
         if dice.roll(gap) == 0 {
             let k = Key::from_char(letters[dice.roll(letters.len() as u32) as usize]).unwrap();
             for _ in 0..1 + dice.roll(8) * dice.roll(2) {
@@ -267,13 +375,13 @@ fn mash(part: u64, letters: &str, gap: u32) {
     assert!(pages.iter().all(|&n| n > 20));
 }
 
-const ALL: &str = "\r\r  zxf,.<>123456789+-rrwteenud?c0\u{8}\u{11}\u{14}\u{2190}\u{2191}\u{2192}\u{2193}\u{2192}";
+const ALL: &str = "\r\r  zxf,.<>123456789+-rrwteenud?c0ll++\u{8}\u{11}\u{14}\u{2190}\u{2191}\u{2192}\u{2193}\u{2192}";
 #[test]
 fn random_keys_1() { mash(31, ALL, 12) }
 #[test]
 fn random_keys_2() { mash(32, ALL, 40) }
 #[test]
-fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0\u{8}\u{2192}", 3) }
+fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0l+\u{8}\u{2192}", 3) }
 
 /// Blinkers side by side, all in step, as fast as it goes.
 #[test]

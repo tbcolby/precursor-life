@@ -1,5 +1,14 @@
 # Changes
 
+## 0.3.0: Leaps
+
+- **Leap ahead**: `L`, a number, Enter. A glider gun jumps a million generations in about a second, and a million million soon after. Any key stops it on the way.
+- **Speeds that double**: `+` goes on after `9`, twice as fast each time.
+- **It is honest about it.** The line below says whether it goes in leaps and how long they are, or step by step and why: too much chaos, too many different places, or walls. If it can't keep up it says what you asked for and what you get, and on a long way how long it will still take.
+- **A new opening film.** Watch it to the end. Then press Enter: it is all really there, and you can go anywhere in it.
+- The chart tells billions apart.
+- Messages go away with the next key.
+
 ## 0.2.0: No edges
 
 - **The universe has no edges any more.** A pattern gets as much room as it needs, and gliders really fly away. The board of 0.1 is still there, for every pattern: `W` gives you edges that touch, or walls.

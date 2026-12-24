@@ -10,7 +10,8 @@ use crate::pulse::Pulse;
 use crate::rle::{self, Board};
 use crate::starts::{self, Start};
 use crate::field::Walls;
-use crate::universe::{Universe, Went};
+use crate::say;
+use crate::universe::{Gait, Universe, Went};
 use crate::view::{Trail, View as Eye, NEAR};
 
 /// PDDB dictionary and keys.
@@ -24,6 +25,12 @@ pub const SKY: i32 = 412;
 /// Generations and milliseconds of a picture. Digits 1 to 9 choose.
 const SPEEDS: [(u64, usize); 9] = [(1, 1000), (1, 500), (1, 200), (1, 100), (2, 100), (4, 100), (8, 100), (16, 100), (32, 100)];
 const USUAL: usize = 3;
+/// `+` goes on from there: each time twice as fast, up to 2 to this many times.
+const FASTER: usize = 50;
+/// As far as time goes here.
+const END: u64 = 1 << 60;
+/// The longest leap there is a number for.
+const FARTHEST: u64 = 1_000_000_000_000_000_000;
 /// Work in one tick, in hundreds of instructions: 50 ms on the device.
 const SLICE: u32 = 50_000;
 /// How soon to go on when a tick wasn't enough.
@@ -38,6 +45,42 @@ const UNDO: usize = 40;
 const UNDO_BYTES: usize = 24 * 1024;
 /// With this many cells the trail starts switched off.
 const CROWD: u64 = 1200;
+
+/// The opening film: pictures, generations in each, the zoom at the end, a caption.
+pub struct Film(&'static [(u32, u64, i8, &'static str)]);
+
+pub const FILM: Film = Film(&[
+    (10, 0, 6, "Five cells."),
+    (20, 1, 6, "Three around an empty place: one is born."),
+    (16, 2, 5, "With two or three neighbors a cell lives on."),
+    (12, 4, 3, "That is the whole rule."),
+    (12, 4, 1, "Nobody steers it."),
+    (12, 4, -1, "And it isn't alone."),
+    (30, 4, -11, "5,242,880 times five cells."),
+    (30, 4, -11, ""),
+    (45, 4, -11, "And together: five cells."),
+]);
+
+impl Film {
+    pub fn long(&self) -> u32 { self.0.iter().map(|s| s.0).sum() }
+
+    /// Picture `n`: generations to go on, zoom and caption. An empty one is the count.
+    pub fn scene(&self, n: u32) -> (u64, i8, &'static str) {
+        let (mut left, mut before) = (n, self.0[0].2);
+        for &(long, pace, zoom, words) in self.0 {
+            if left < long {
+                // Evenly from the zoom before to this one.
+                let part = (before as i32 - zoom as i32) * (left as i32 + 1) / long as i32;
+                // Slowly at the very beginning.
+                let pace = if pace == 1 { (left % 2 == 0) as u64 } else { pace };
+                return (pace, (before as i32 - part) as i8, words);
+            }
+            (left, before) = (left - long, zoom);
+        }
+        let last = self.0[self.0.len() - 1];
+        (last.1, last.2, last.3)
+    }
+}
 
 /// Something that keeps bytes under names.
 pub trait Shelf {
@@ -63,6 +106,8 @@ pub enum Page {
     Run,
     Draw,
     Keys,
+    /// How far to leap.
+    Leap,
 }
 
 /// What the camera keeps in view by itself.
@@ -128,6 +173,15 @@ pub struct Desk<S: Shelf> {
     pub say: Option<(String, u32)>,
     /// Asks for new random numbers.
     dice: u32,
+    /// The time, a moment ago and the generation then, and generations a second since.
+    now: u64,
+    mark: Option<(u64, u64)>,
+    real: Option<f64>,
+    /// How far L leaps, and whether it was typed.
+    pub far: u64,
+    typed: bool,
+    /// On a leap: from which generation, and since when.
+    leap: Option<(u64, u64)>,
 }
 
 impl<S: Shelf> Desk<S> {
@@ -187,6 +241,12 @@ impl<S: Shelf> Desk<S> {
             dropped: None,
             say: None,
             dice: seed | 1,
+            now: 0,
+            mark: None,
+            real: None,
+            far: 1_000_000,
+            typed: false,
+            leap: None,
         };
         d.preview(0);
         d
@@ -194,13 +254,32 @@ impl<S: Shelf> Desk<S> {
 
     // ---- time --------------------------------------------------------------------
 
+    /// The shell says what time it is, before every tick and key.
+    pub fn clock(&mut self, now_ms: u64) {
+        self.now = now_ms;
+        let age = self.universe.age();
+        // How fast it really goes, measured over a second or more.
+        match self.mark {
+            Some((ms, from)) if now_ms >= ms && age >= from => {
+                if now_ms - ms >= 1000 {
+                    self.real = Some((age - from) as f64 * 1000.0 / (now_ms - ms) as f64);
+                    self.mark = Some((now_ms, age));
+                }
+            }
+            _ => (self.mark, self.real) = (Some((now_ms, age)), None),
+        }
+    }
+
+    /// Something changed: what was measured before says nothing any more.
+    fn measure_again(&mut self) { (self.mark, self.real) = (None, None); }
+
     /// Is [`tick`](Self::tick) needed?
     pub fn playing(&self) -> bool {
         match self.page {
             Page::Show => self.quiet < REST,
             Page::Run => self.goal.is_some() || (!self.paused && !self.stuck) || self.say.is_some(),
             Page::Draw => self.say.is_some(),
-            Page::Keys => false,
+            Page::Keys | Page::Leap => false,
         }
     }
 
@@ -208,7 +287,7 @@ impl<S: Shelf> Desk<S> {
     pub fn interval_ms(&self) -> usize {
         match self.page {
             _ if self.goal.is_some() => BUSY_MS,
-            Page::Run if !self.paused => SPEEDS[self.speed].1,
+            Page::Run if !self.paused => self.rate().1,
             _ => SHOW_MS,
         }
     }
@@ -231,7 +310,13 @@ impl<S: Shelf> Desk<S> {
             }
             Page::Run => {
                 if self.goal.is_none() && !self.paused && !self.stuck {
-                    self.goal = Some(self.universe.age() + SPEEDS[self.speed].0);
+                    // To a generation this many divide: then it can be reached in one leap.
+                    let (n, age) = (self.rate().0, self.universe.age());
+                    self.goal = Some((age / n + 1) * n);
+                    if age >= END {
+                        (self.goal, self.paused) = (None, true);
+                        self.say("That is as far as time goes here.");
+                    }
                 }
                 self.work();
             }
@@ -253,6 +338,12 @@ impl<S: Shelf> Desk<S> {
         }
         if self.goal.is_none() {
             self.pulse.push(self.universe.population());
+            if let Some((from, since)) = self.leap.take().filter(|_| self.universe.age() == to) {
+                let how = if matches!(self.universe.gait(), Gait::Leaps(_)) { "in leaps" } else { "step by step" };
+                let took = say::span(self.now.saturating_sub(since));
+                self.say(format!("{} generations {how}: {took}.", say::short(to - from)));
+                self.say.iter_mut().for_each(|s| s.1 = SAY * 3);
+            }
         }
         if !before && self.universe.seen_whole() {
             self.ended();
@@ -319,7 +410,7 @@ impl<S: Shelf> Desk<S> {
 
     /// Show entry `i` on the opening page.
     fn preview(&mut self, i: usize) {
-        (self.choice, self.shown) = (i, 0);
+        (self.choice, self.shown, self.say) = (i, 0, None);
         self.start = self.entry(i);
         self.seed = match (&self.start, self.today) {
             (Start::Snowflake, Some(day)) => day.wrapping_mul(0x9E37_79B1),
@@ -336,6 +427,11 @@ impl<S: Shelf> Desk<S> {
 
     /// Start from generation 0 with the same cells.
     fn again(&mut self) {
+        (self.leap, self.trailing) = (None, false);
+        self.measure_again();
+        if self.start == Start::Film && self.world == 0 {
+            return self.again_giant();
+        }
         let cells = self.start.cells(self.seed);
         let walls = self.walls();
         let mut eye = Eye::default();
@@ -371,7 +467,7 @@ impl<S: Shelf> Desk<S> {
             n => 1 << ((n - still - slow) / every).min(most),
         };
         match start {
-            Start::Film => ramp(12, 24, 9, 4),
+            Start::Film => FILM.scene(n).0,
             Start::Snowflake | Start::Soup => ramp(8, 0, 1000, 0),
             Start::Pattern(i) => match PATTERNS[*i].name {
                 "Gosper Gun" => ramp(5, 30, 25, 2),
@@ -386,7 +482,7 @@ impl<S: Shelf> Desk<S> {
     /// Pictures an entry stays.
     fn long(start: &Start) -> u32 {
         match start {
-            Start::Film => 190,
+            Start::Film => FILM.long(),
             Start::Pattern(i) if matches!(PATTERNS[*i].name, "Gosper Gun" | "Acorn") => 220,
             _ => 120,
         }
@@ -404,14 +500,13 @@ impl<S: Shelf> Desk<S> {
             }
             match Self::pace(&self.start, self.shown) {
                 0 => return,
-                n => self.goal = Some(self.universe.age() + n),
+                n => self.goal = Some((self.universe.age() / n + 1) * n),
             }
         }
         self.work();
         self.stuck = false;
-        // The film ends with a look at all of it.
-        if self.start == Start::Film && self.universe.outcome().is_some() {
-            self.follow = Follow::Everything;
+        if self.start == Start::Film {
+            self.eye.zoom = FILM.scene(self.shown).1;
         }
     }
 
@@ -468,6 +563,7 @@ impl<S: Shelf> Desk<S> {
             Page::Show => return self.show_key(key),
             Page::Run => self.run_key(key),
             Page::Draw => self.draw_key(key),
+            Page::Leap => self.leap_key(key),
             Page::Keys => self.page = self.behind,
         }
         Action::Stay
@@ -497,6 +593,12 @@ impl<S: Shelf> Desk<S> {
     }
 
     fn run_key(&mut self, key: Key) {
+        self.say = None;
+        if self.goal.is_some() && self.leap.take().is_some() {
+            // Any key stops a leap, and does nothing else.
+            self.goal = None;
+            return self.say(format!("Stopped on the way, at {}.", say::short(self.universe.age())));
+        }
         if self.eye_key(key) {
             return;
         }
@@ -531,8 +633,16 @@ impl<S: Shelf> Desk<S> {
                 self.goal = None;
                 self.paused = self.stuck;
             }
-            Key::Char('+' | '=') => self.speed = (self.speed + 1).min(SPEEDS.len() - 1),
-            Key::Char('-') => self.speed = self.speed.saturating_sub(1),
+            Key::Char('+' | '=') => {
+                self.speed = (self.speed + 1).min(SPEEDS.len() - 1 + FASTER);
+                self.goal = None;
+                self.measure_again();
+            }
+            Key::Char('-') => {
+                self.speed = self.speed.saturating_sub(1);
+                self.goal = None;
+                self.measure_again();
+            }
             Key::Char('r' | 'R') => {
                 if matches!(self.start, Start::Snowflake | Start::Soup) {
                     self.seed = self.new_seed();
@@ -549,6 +659,10 @@ impl<S: Shelf> Desk<S> {
                     _ => "Walls now, dead outside. Started again.",
                 });
             }
+            Key::Char('l' | 'L') => {
+                (self.page, self.goal, self.paused) = (Page::Leap, None, true);
+                self.typed = false;
+            }
             Key::Char('t' | 'T') => self.trailing = !self.trailing,
             Key::Char('e' | 'E' | 'd' | 'D') => self.open_editor(),
             Key::Char('?') => self.open_keys(),
@@ -560,6 +674,41 @@ impl<S: Shelf> Desk<S> {
                 self.quiet = 0;
                 self.preview(self.choice);
             }
+            _ => {}
+        }
+    }
+
+    /// How far to leap.
+    fn leap_key(&mut self, key: Key) {
+        match key {
+            Key::Left => self.far = (self.far / 10).max(1),
+            Key::Right => self.far = self.far.saturating_mul(10).min(FARTHEST),
+            Key::Up => self.far = self.far.saturating_mul(2).min(FARTHEST),
+            Key::Down => self.far = (self.far / 2).max(1),
+            Key::Char(c @ '0'..='9') => {
+                let before = if self.typed { self.far } else { 0 };
+                self.far = before.saturating_mul(10).saturating_add(c as u64 - '0' as u64).min(FARTHEST);
+                self.typed = true;
+            }
+            Key::Enter | Key::Char('l' | 'L' | ' ') => {
+                self.page = Page::Run;
+                let now = self.universe.age();
+                if self.far == 0 {
+                    return;
+                }
+                if self.stuck {
+                    return self.say("There is no room to go on. R starts again.");
+                }
+                if now + self.far > END {
+                    return self.say("Time doesn't go that far here.");
+                }
+                self.leap = Some((now, self.now));
+                self.measure_again();
+                self.go_to(now + self.far);
+            }
+            Key::Char('n' | 'N') => self.turn_night(),
+            Key::Char('?') => self.open_keys(),
+            k if k.is_back() => self.page = Page::Run,
             _ => {}
         }
     }
@@ -580,6 +729,17 @@ impl<S: Shelf> Desk<S> {
         self.goal = Some(to);
         // What is quick is done at once.
         self.work();
+    }
+
+    /// The film's universe, seen from close to one of its millions of copies.
+    fn again_giant(&mut self) {
+        self.universe.begin_with(starts::giant);
+        self.eye = Eye { x: starts::COPY, y: starts::COPY, zoom: NEAR - 1 };
+        (self.follow, self.began_with) = (Follow::Nothing, self.universe.population());
+        self.trail.clear();
+        self.pulse = Pulse::default();
+        self.pulse.push(self.began_with);
+        (self.record, self.stuck, self.goal) = (false, false, None);
     }
 
     // ---- drawing by hand -------------------------------------------------------------
@@ -754,7 +914,31 @@ impl<S: Shelf> Desk<S> {
         )
     }
 
-    pub fn rate(&self) -> (u64, usize) { SPEEDS[self.speed] }
+    /// Generations a picture, and milliseconds a picture.
+    pub fn rate(&self) -> (u64, usize) {
+        match SPEEDS.get(self.speed) {
+            Some(s) => *s,
+            None => {
+                let last = SPEEDS[SPEEDS.len() - 1];
+                (last.0 << (self.speed + 1 - SPEEDS.len()), last.1)
+            }
+        }
+    }
+
+    /// Generations a second it is asked for, and what it really does if that is much less.
+    pub fn speeds(&self) -> (u64, Option<u64>) {
+        let (n, ms) = self.rate();
+        let asked = (n as u128 * 1000 / ms as u128) as u64;
+        (asked, self.real.filter(|r| *r < asked as f64 * 0.6 && self.goal.is_some() && !self.paused).map(|r| r as u64))
+    }
+
+    /// On a leap: percent of the way, and milliseconds it will still take.
+    pub fn progress(&self) -> Option<(u32, Option<u64>)> {
+        let ((from, _), to) = (self.leap?, self.goal?);
+        let (gone, all) = (self.universe.age() - from, (to - from).max(1));
+        let left = self.real.filter(|r| *r > 0.0).map(|r| ((all - gone) as f64 * 1000.0 / r) as u64);
+        Some(((gone as u128 * 100 / all as u128) as u32, left))
+    }
 
     pub fn world(&self) -> u8 { self.world }
 

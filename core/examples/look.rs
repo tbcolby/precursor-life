@@ -56,6 +56,7 @@ fn main() {
             "." if !rest.is_empty() => {
                 for _ in 0..rest.parse().unwrap() {
                     now += d.interval_ms() as u64;
+                    d.clock(now);
                     d.tick();
                     last = show(&mut d, now);
                 }
@@ -78,6 +79,7 @@ fn main() {
         };
         for k in keys {
             now += 150;
+            d.clock(now);
             d.on_key(k);
             last = show(&mut d, now);
         }

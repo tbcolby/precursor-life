@@ -6,8 +6,9 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 
 ## What it does
 
-- **It opens with a film**: five cells and one rule, and then the camera pulls back. After that come a snowflake (today's, the same on every device with its clock set), a random soup, ten classic patterns, and your own drawing. Left and Right choose.
+- **It opens with a film**: five cells and one rule, and then the camera pulls back, and back, to 5,242,880 copies and about a billion living cells. None of it is a recording: press Enter and go anywhere in it. After that come a snowflake (today's, the same on every device with its clock set), a random soup, ten classic patterns, and your own drawing. Left and Right choose.
 - **No edges.** A pattern gets as much room as it needs. `W` gives you a board instead, with edges that touch or with walls.
+- **Leaps.** The engine never works anything out twice, so where there is order it jumps: millions of generations in a second for a glider gun. `L` leaps as far as you say. Where there is chaos it goes step by step, and says so.
 - **Zoom** from one cell to a dot that is millions of cells wide. The camera stays with the pattern by itself until you take over.
 - **Back in time**, one generation or a hundred, all the way to the beginning.
 - **It notices the end**: when everything has died, when the number of cells repeats, and when something grows for ever.
@@ -25,7 +26,8 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | `E` | Draw, starting from it |
 | | `R` | Another random one, or from the beginning |
 | Watching | Space, Enter | Stop and go |
-| | `1` to `9` | How fast, from 1 to 320 generations a second. `+` `-` a step |
+| | `1` to `9` | How fast, from 1 to 320 generations a second. `+` `-` twice as fast or half as fast, and `+` goes on after `9` |
+| | `L` | Leap ahead: choose or type how far. Any key stops it |
 | | `,` `.` | One generation back, one on |
 | | `<` `>` | A hundred back, a hundred on |
 | | `Z` `X` | Closer, farther |

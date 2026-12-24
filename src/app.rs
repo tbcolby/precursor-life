@@ -66,10 +66,14 @@ impl App {
         if self.glass.late() { ms.min(LATE_MS) } else { ms }
     }
 
-    pub fn on_key(&mut self, key: Key) -> Action { self.desk.on_key(key) }
+    pub fn on_key(&mut self, key: Key) -> Action {
+        self.desk.clock(self.clock.elapsed_ms());
+        self.desk.on_key(key)
+    }
 
     /// One picture.
     pub fn on_tick(&mut self) {
+        self.desk.clock(self.clock.elapsed_ms());
         if self.desk.tick() || self.glass.late() {
             self.draw();
         }

@@ -35,6 +35,20 @@ pub fn short(n: u64) -> String {
     }
 }
 
+/// A time in words, roughly: 3.2 seconds, 5 minutes, 3 years.
+pub fn span(ms: u64) -> String {
+    let some = |n: u64, what: &str| format!("{} {what}{}", commas(n), if n == 1 { "" } else { "s" });
+    match ms / 1000 {
+        s if s < 10 => format!("{}.{} seconds", s, ms / 100 % 10),
+        s if s < 120 => some(s, "second"),
+        s if s < 7200 => some(s / 60, "minute"),
+        s if s < 172_800 => some(s / 3600, "hour"),
+        s if s < 63_072_000 => some(s / 86_400, "day"),
+        s if s < 31_536_000_000 => some(s / 31_536_000, "year"),
+        _ => "more than a thousand years".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

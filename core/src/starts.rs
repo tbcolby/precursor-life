@@ -2,6 +2,7 @@
 
 use precursor_appkit_core::entropy::{below, SimRng};
 
+use crate::hash::{Hash, Stop};
 use crate::pack::Pack;
 use crate::patterns::{Pattern, PATTERNS};
 use crate::rle::{Board, BOARD};
@@ -14,7 +15,7 @@ const FLAKE: u32 = 32;
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Start {
-    /// Five cells, and then the camera pulls back.
+    /// Five cells, and then the camera pulls back. See [`giant`].
     Film,
     Snowflake,
     Soup,
@@ -36,7 +37,7 @@ impl Start {
 
     pub fn about(&self) -> &'static str {
         match self {
-            Start::Film => "the R-pentomino",
+            Start::Film => "it starts small",
             Start::Snowflake => "a new one every day",
             Start::Soup => "a quarter of the cells alive",
             Start::Pattern(i) => PATTERNS[*i].about,
@@ -92,4 +93,57 @@ fn snowflake(seed: u32, (cx, cy): (i32, i32)) -> Vec<(i32, i32)> {
 pub fn pattern(p: &Pattern) -> Pack {
     let at = |i: usize| ((i % p.width) as i32 - (p.width / 2) as i32, (i / p.width) as i32 - (p.height / 2) as i32);
     Pack::from_cells(p.cells.iter().enumerate().filter(|c| *c.1 == 1).map(|(i, _)| at(i)))
+}
+
+/// The film's five cells are one copy of many: they stand this far apart (2 to the
+/// power), in a square of so many by so many (the same), and five of those squares
+/// form the same five cells.
+const APART: u8 = 7;
+const SQUARE: u8 = 10;
+/// Copies in all.
+pub const COPIES: u64 = 5 << (2 * SQUARE);
+/// The middle of one copy, in the middle of the middle square.
+pub const COPY: i64 = -(1 << (APART + SQUARE - 1)) + (1 << (APART - 1));
+
+/// 5,242,880 R-pentominoes. The quadtree keeps every different square once, so this
+/// takes no more memory than a few of them.
+pub fn giant() -> Option<Hash> { giant_of(APART, SQUARE, crate::universe::NODES).ok()? }
+
+/// The same with other measures, for tests.
+pub fn giant_of(apart: u8, square: u8, room: usize) -> Result<Option<Hash>, Stop> {
+    let half = 1i32 << (apart - 1);
+    let one = Hash::from_pack(&pattern(&PATTERNS[3]).moved(half, half), 500)?;
+    let mut lines = Vec::new();
+    one.tree(|level, bits, kids| lines.push((level, bits, kids)));
+    drop(one);
+    // Everything is right of 0 and below: that quarter, then its upper left one, until
+    // it is as large as the place for one copy.
+    let mut quarter = 3;
+    while let Some(&(level, _, kids)) = lines.last().filter(|l| l.0 > apart) {
+        lines.truncate(kids[quarter] as usize);
+        quarter = 0;
+        debug_assert!(level > apart);
+    }
+    let mut level = lines.last().map_or(apart, |l| l.0);
+    let mut add = |lines: &mut Vec<_>, kids: fn(u32) -> [u32; 4]| {
+        let last = lines.len() as u32;
+        level += 1;
+        lines.push((level, 0, kids(last)));
+        level
+    };
+    while lines.last().is_some_and(|l| l.0 < apart) {
+        add(&mut lines, |n| [n, 0, 0, 0]);
+    }
+    for _ in 0..square {
+        add(&mut lines, |n| [n; 4]);
+    }
+    // . # #
+    // # # .
+    // . # .
+    let level = add(&mut lines, |n| [0, n, n, n]);
+    let n = lines.len() as u32;
+    lines.push((level, 0, [n - 1, 0, 0, 0]));
+    lines.push((level, 0, [0, n - 1, 0, 0]));
+    lines.push((level + 1, 0, [n, n + 1, n + 2, 0]));
+    Hash::from_tree(room, lines)
 }

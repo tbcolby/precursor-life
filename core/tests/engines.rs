@@ -175,3 +175,59 @@ fn a_full_field_stops_where_it_was() {
     assert_eq!(cells(&f.pack()), c);
     assert_eq!(f.population(), c.len() as u64);
 }
+
+/// The film's giant, small enough to do by hand: twenty and eighty copies.
+#[test]
+fn the_giant_is_made_of_copies() {
+    for (apart, square) in [(5, 1), (4, 2), (6, 1)] {
+        let h = life_core::starts::giant_of(apart, square, 9000).unwrap().unwrap();
+        let (step, big) = (1i32 << apart, 1i32 << (apart + square));
+        let mut want = Cells::new();
+        for (bx, by) in [(1, 0), (2, 0), (0, 1), (1, 1), (1, 2)] {
+            for i in 0..1 << (2 * square) {
+                let (x, y) = (i % (1 << square) * step + bx * big - 2 * big, i / (1 << square) * step + by * big - 2 * big);
+                want.extend([(1, 0), (2, 0), (0, 1), (1, 1), (1, 2)].map(|c| (x + step / 2 + c.0 - 1, y + step / 2 + c.1 - 1)));
+            }
+        }
+        let mut u = life_core::universe::Universe::from_hash(h);
+        u.short = 0;
+        let mut plain_one = want;
+        for g in 0..60 {
+            assert_eq!(cells(&u.pack().unwrap()), plain_one, "{apart} {square}, generation {g}");
+            plain_one = plain(&plain_one);
+            while u.age() < g + 1 {
+                u.run(g + 1, 50_000, |_, _| ());
+            }
+        }
+    }
+    let mut u = life_core::universe::Universe::new();
+    assert!(u.begin_with(life_core::starts::giant));
+    assert_eq!(u.population(), life_core::starts::COPIES * 5);
+    // Seen from the middle of a copy it is the five cells.
+    let at = life_core::starts::COPY;
+    let near: Vec<_> = (0..81).map(|i| (i % 9 - 4, i / 9 - 4)).filter(|c| u.get(at + c.0, at + c.1)).collect();
+    assert_eq!(near, [(0, -1), (1, -1), (-1, 0), (0, 0), (0, 1)]);
+    while u.age() < 300 {
+        u.run(300, 50_000, |_, _| ());
+    }
+    let n = u.population();
+    assert!(n > 500_000_000, "{n}");
+    // And back again.
+    assert!(u.back(0));
+    assert_eq!((u.age(), u.population()), (0, life_core::starts::COPIES * 5));
+}
+
+/// The camera's idea of where most of it is.
+#[test]
+fn both_engines_look_at_the_same_place() {
+    let mut d = Dice(seed(90));
+    for round in 0..300 {
+        let p = Pack::from_cells(d.board().into_iter().chain((0..d.roll(6)).map(|i| (500 + i as i32 * 90, -700))).collect::<Vec<_>>());
+        let (Some(all), n) = (p.bounds(), p.population()) else { continue };
+        let b = Hash::from_pack(&p, 9000).unwrap().body().unwrap();
+        assert!(b.x0 >= all.x0 && b.y0 >= all.y0 && b.x1 <= all.x1 && b.y1 <= all.y1, "round {round}");
+        let inside = p.cells().filter(|&(x, y)| (b.x0..=b.x1).contains(&(x as i64)) && (b.y0..=b.y1).contains(&(y as i64))).count() as u64;
+        // A twelfth may be out on each of four sides.
+        assert!(inside * 12 >= n * 7, "round {round}: {inside} of {n}, {b:?} of {all:?}");
+    }
+}

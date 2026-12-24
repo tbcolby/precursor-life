@@ -95,9 +95,32 @@ fn it_never_needs_more_than_320_kb() {
     let part = |name: &str| within(name, before);
     play(&mut d, "", 400);
     part("opening");
+    let open = |d: &mut Desk<Nothing>, name: &str| {
+        while d.page != life_core::desk::Page::Show {
+            d.on_key(Key::Backspace);
+        }
+        while d.start.name() != name {
+            d.on_key(Key::Right);
+        }
+        d.on_key(Key::Enter);
+    };
+    // The film's giant for longer, by chaos and by leaps, near and far.
+    open(&mut d, "Five cells");
+    play(&mut d, "9", 300);
+    play(&mut d, "xxxxxx+++++", 200);
+    play(&mut d, "f", 50);
+    play(&mut d, "<<<", 100);
+    part("giant");
+    println!("  at {}, {} alive", d.universe.age(), d.universe.population());
+    open(&mut d, "Gosper Gun");
+    play(&mut d, "9+++++++++++++++++++++++++", 300);
+    part("gun, far ahead");
+    println!("  at {}, {} alive", d.universe.age(), d.universe.population());
     // Soup, drawn over, run long and back.
-    play(&mut d, "\u{2192}\u{2192}\r9xxf", 900);
+    open(&mut d, "Random soup");
+    play(&mut d, "9xxf", 900);
     play(&mut d, "<<<<<<<,,,>>>", 100);
+    play(&mut d, "l\r", 600);
     part("soup");
     let mut dice = Dice(seed(50));
     play(&mut d, "e", 0);

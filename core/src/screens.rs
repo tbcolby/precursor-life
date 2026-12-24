@@ -2,11 +2,12 @@
 //! night.
 
 use crate::best::CHALLENGE_CELLS;
-use crate::desk::{Desk, Page, Shelf, SKY};
+use crate::desk::{Desk, Page, Shelf, FILM, SKY};
+use crate::universe::Gait;
 use crate::patterns::PATTERNS;
 use crate::picture::{area, Area, Face, Ink, Picture};
 use crate::pulse;
-use crate::say::{commas, short};
+use crate::say::{commas, short, span};
 use crate::starts::Start;
 use crate::view::{self, Style};
 
@@ -36,6 +37,7 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     match d.page {
         Page::Show => show(d, p),
         Page::Run => run(d, p),
+        Page::Leap => leap(d, p),
         _ => editor(d, p),
     }
     if d.night {
@@ -127,12 +129,19 @@ fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     let y = SKY + 50;
     let news = match (&d.say, d.universe.outcome()) {
         (Some((s, _)), _) => s.clone(),
+        _ if d.stuck && d.universe.too_wide() => "It is wider than the numbers here can say.".into(),
         _ if d.stuck => "It has grown too big for the memory here.".into(),
+        _ if d.progress().is_some() => {
+            let (part, left) = d.progress().unwrap_or_default();
+            let left = left.map(|ms| format!(", about {} left", span(ms.max(1000)))).unwrap_or_default();
+            format!("On the way to {}: {part}%{left}", short(d.goal.unwrap_or(0)))
+        }
         _ if d.goal.is_some() && d.paused => {
             let (from, to) = (d.from, d.goal.unwrap_or(0));
             if to < from { format!("Going back to {} ...", commas(to)) } else { format!("Going on to {} ...", commas(to)) }
         }
         (_, Some(o)) if d.universe.seen_whole() => o.text(),
+        _ if !d.paused && d.rate().0 > 32 => gait(d.universe.gait()),
         _ if d.universe.is_empty() => "Nobody here. Press E to draw.".into(),
         _ => format!("{}: {}", d.start.name(), d.start.about()),
     };
@@ -142,13 +151,44 @@ fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         x = p.text(x + 15, y, Face::Bold, Ink::Dark, "Record! ");
     }
     p.text(x, y, Face::Bold, Ink::Dark, &news);
-    if d.paused {
-        hints(p, "Space go   , . one back, one on   < > a hundred", "Z X closer, farther   E draw   R again   ? all keys");
+    if d.progress().is_some() {
+        hints(p, &gait(d.universe.gait()), "Any key stops.");
+    } else if d.paused {
+        hints(p, "Space go   , . one back, one on   < > a hundred   L leap", "Z X closer, farther   E draw   R again   ? all keys");
     } else {
-        let (n, ms) = d.rate();
-        let a = format!("Space stop   1 to 9 speed, now {} a second", commas(n * 1000 / ms as u64));
-        hints(p, &a, "Z X closer, farther   arrows look around   ? all keys");
+        let a = match d.speeds() {
+            (asked, Some(real)) => format!("Space stop   + - speed, wants {}, gets {} a second", short(asked), short(real)),
+            (asked, None) => format!("Space stop   1 to 9 + - speed, now {} a second", short(asked)),
+        };
+        hints(p, &a, "Z X closer, farther   arrows look   L leap   ? all keys");
     }
+}
+
+/// How it goes on, and why not faster.
+fn gait(g: Gait) -> String {
+    match g {
+        Gait::Leaps(1) | Gait::Steps => "Step by step.".into(),
+        Gait::Leaps(n) => format!("In leaps of {} generations.", short(n)),
+        Gait::Chaos => "Step by step: too much chaos for leaps.".into(),
+        Gait::Crowded => "Step by step: too many different places for leaps.".into(),
+        Gait::Walls => "Step by step: leaps need a world without edges.".into(),
+    }
+}
+
+/// How far to leap?
+fn leap<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
+    let mid = WIDE / 2;
+    p.middle(mid, SKY + 8, Face::Bold, Ink::Dark, "Leap ahead");
+    let n = commas(d.far);
+    p.middle(mid, SKY + 26, if Picture::width(&n, Face::Big) < WIDE - 50 { Face::Big } else { Face::Bold }, Ink::Dark, &n);
+    for k in 0..8 {
+        for x in [10 + k, WIDE - 11 - k] {
+            p.fill(area(x, SKY + 34 - k, 1, 2 * k + 1), Ink::Dark);
+        }
+    }
+    let words = if d.far < 1_000_000 { "generations".into() } else { format!("{} generations", short(d.far)) };
+    p.middle(mid, SKY + 47, Face::Small, Ink::Dark, &words);
+    hints(p, "\u{2190} \u{2192} ten times less or more   or type a number", "Enter leap   Backspace back   ? all keys");
 }
 
 fn star(p: &mut Picture, x: i32, y: i32) {
@@ -186,14 +226,9 @@ fn show<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw"), "N night or day   ? all keys   Backspace leave");
     // The film has captions.
     if d.start == Start::Film {
-        let age = d.universe.age();
-        let text = match d.shown {
-            ..=11 => "Five cells.".into(),
-            12..=22 => "Two or three neighbors: a cell lives on.".into(),
-            23..=35 => "Three around an empty place: one is born.".into(),
-            36..=70 => "That is the whole rule.".into(),
-            _ if d.universe.outcome().is_some() => format!("{} generations, from five cells.", commas(age)),
-            _ => "Nobody steers it.".into(),
+        let text = match FILM.scene(d.shown).2 {
+            "" => format!("{} living cells.", commas(d.universe.population())),
+            words => words.into(),
         };
         on_sky(p, LEFT + 4, 12, Face::Bold, d.night, &text);
     } else if !blank {
@@ -247,6 +282,8 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
     ("Time", &[
         ("Space", "stop and go"),
         ("1 to 9", "how fast"),
+        ("+ -", "twice as fast, half as fast"),
+        ("L", "leap ahead, as far as you like"),
         (", .", "one generation back, one on"),
         ("< >", "a hundred back, a hundred on"),
         ("R", "again from the beginning"),
@@ -277,9 +314,9 @@ fn keys(p: &mut Picture) {
         for (k, what) in keys {
             p.text(LEFT + 8, y, Face::Bold, Ink::Dark, k);
             p.text(LEFT + 88, y, Face::Small, Ink::Dark, what);
-            y += 16;
+            y += 15;
         }
-        y += 10;
+        y += 8;
     }
     p.text(LEFT, p.size().1 - 16, Face::Small, Ink::Dark, "Any key goes back.");
 }

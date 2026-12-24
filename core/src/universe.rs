@@ -76,11 +76,27 @@ struct Tuner {
     big: bool,
 }
 
+/// How it goes on at the moment, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gait {
+    /// Generation by generation: the way is short.
+    Steps,
+    /// So many generations at a time.
+    Leaps(u64),
+    /// Leaps were tried, and steps are faster: there is too much chaos.
+    Chaos,
+    /// There are too many different squares for leaps.
+    Crowded,
+    /// Leaps need a universe without walls.
+    Walls,
+}
+
 pub struct Universe {
     space: Option<Space>,
     age: u64,
-    /// Generation 0, if it is small enough to keep.
+    /// Generation 0, if it is small enough to keep, or how to make it.
     start: Option<Pack>,
+    make: Option<fn() -> Option<Hash>>,
     walls: Option<Walls>,
     /// Snapshots, oldest first.
     past: Vec<(u64, Pack)>,
@@ -88,6 +104,9 @@ pub struct Universe {
     tuner: Tuner,
     /// The engine that did the last work.
     engine: Engine,
+    gait: Gait,
+    /// It stopped because it is wider than 64 bits can say.
+    wide: bool,
     /// See [`SHORT`]. Tests make it small to see both engines at work.
     pub short: u64,
     /// Counted when it was last asked, for the quadtree.
@@ -100,6 +119,9 @@ impl Universe {
             space: None,
             age: 0,
             start: Some(Pack::default()),
+            make: None,
+            gait: Gait::Steps,
+            wide: false,
             walls: None,
             past: Vec::new(),
             watch: Watch::default(),
@@ -123,11 +145,19 @@ impl Universe {
         ok
     }
 
+    /// Generation 0 in the quadtree.
+    pub fn from_hash(h: Hash) -> Self {
+        let mut u = Self { start: h.pack(BLOCKS), space: Some(Space::Hash(h)), ..Self::new() };
+        u.look();
+        u
+    }
+
     /// Generation 0 of something that only the quadtree can hold.
-    pub fn begin_with(&mut self, h: Hash) {
-        let cells = h.pack(BLOCKS);
-        *self = Self { space: Some(Space::Hash(h)), start: cells, short: self.short, ..Self::new() };
+    pub fn begin_with(&mut self, make: fn() -> Option<Hash>) -> bool {
+        *self = Self { short: self.short, start: None, make: Some(make), ..Self::new() };
+        self.space = make().map(Space::Hash);
         self.look();
+        self.space.is_some()
     }
 
     fn hold(p: &Pack, walls: Option<Walls>) -> Option<Space> {
@@ -151,6 +181,11 @@ impl Universe {
     pub fn walls(&self) -> Option<Walls> { self.walls }
 
     pub fn engine(&self) -> Engine { self.engine }
+
+    pub fn gait(&self) -> Gait { self.gait }
+
+    /// If it is stuck: because of numbers, not memory?
+    pub fn too_wide(&self) -> bool { self.wide }
 
     pub fn start(&self) -> Option<&Pack> { self.start.as_ref() }
 
@@ -188,7 +223,7 @@ impl Universe {
     pub fn body(&self) -> Option<Bounds> {
         match self.space.as_ref()? {
             Space::Field(f) => f.body(),
-            Space::Hash(h) => h.bounds(),
+            Space::Hash(h) => h.body(),
         }
     }
 
@@ -443,6 +478,12 @@ impl Universe {
             }
         }
         self.engine = Engine::Field;
+        self.gait = match () {
+            _ if self.walls.is_some() => Gait::Walls,
+            _ if self.tuner.unfit => Gait::Crowded,
+            _ if self.tuner.walking => Gait::Chaos,
+            _ => Gait::Steps,
+        };
         let t = &mut self.tuner;
         t.left = t.left.saturating_sub(used);
         t.field = (used / (self.age - from).max(1)).max(1);
@@ -477,6 +518,7 @@ impl Universe {
                     t.reach += 1;
                 }
                 self.engine = Engine::Hash;
+                self.gait = Gait::Leaps(1 << speed);
             }
             Err(Stop::Tired) => t.slow += 1,
             Err(Stop::Full) if speed > 0 => (t.reach, t.slow) = (speed - 1, 0),
@@ -486,7 +528,10 @@ impl Universe {
                 t.walking = true;
                 return self.use_field().then_some(used);
             }
-            Err(Stop::Edge) => return None,
+            Err(Stop::Edge) => {
+                self.wide = true;
+                return None;
+            }
         }
         if t.slow > 60 {
             // This step may never end: collecting throws away what it needs.
@@ -552,6 +597,12 @@ impl Universe {
             return true;
         }
         let i = self.past.partition_point(|p| p.0 <= to);
+        if let (0, Some(make)) = (i, self.make) {
+            self.space = None;
+            (self.space, self.age, self.counted) = (make().map(Space::Hash), 0, None);
+            self.tuner = Tuner::default();
+            return self.space.is_some();
+        }
         let (age, p) = match (i, &self.start) {
             (1.., _) => (self.past[i - 1].0, &self.past[i - 1].1),
             (_, Some(p)) => (0, p),
