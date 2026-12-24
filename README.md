@@ -1,77 +1,92 @@
-# precursor-life
+# Life
 
-Conway's Game of Life for [Precursor](https://precursor.dev). It opens on a living board and changes to the next pattern by itself; press a key when you want to join in. You can stop time and walk it back.
+Conway's Game of Life for [Precursor](https://precursor.dev) on the Xous OS: a universe without edges, that you can look at from one cell to the whole of it, and take back to its beginning.
 
-## What you can do
+Status: builds against xous-core without warnings, clippy-clean, host tests pass (`cd core && cargo test --release`). It has run on the real Xous in an emulator of the device. **It has never run on a real device.** What changed when: [CHANGELOG.md](CHANGELOG.md).
 
-- **Watch.** The opening screen plays thirteen things in turn: a snowflake (today's, the same on every device with its clock set), a random soup, ten classic patterns, and your own drawing. Left and Right choose. Left alone for about 24 seconds it moves on; after ten minutes it rests.
-- **Go back in time.** Pause, then Left steps back and Right steps forward. A quiet pattern can go back hundreds of generations, a full board about forty (the history has 64 KB).
-- **Leap.** Up jumps a hundred generations ahead at once, or to the end if that comes first.
-- **See the trail.** An empty square where something once lived keeps a small dot, so a glider leaves a path and an explosion a cloud. T switches it.
-- **Read the pulse.** Generation, population and a chart of the last 132 generations, drawn like a heart monitor.
-- **Draw your own.** The editor says what the rule will do to the cell under the cursor, drops ready-made patterns with the keys 1 to 9 (and 0 for the tenth), and undoes 30 changes. Your last drawing is kept.
-- **Beat your records.** The app notices when everything has died or the board repeats (any period up to 64) and says at which generation. It keeps the longest random run, and the ten-cell challenge: draw 10 cells or fewer that last longest. A glider circling a wrapped board for ever is not called an end; try dead edges.
+## What it does
 
-## Rules and edges
-
-- **B3/S23**: a dead cell with exactly 3 live neighbours is born; a live cell with 2 or 3 survives; everything else dies.
-- **The edge is explicit (W)**: `wrap` is a torus (opposite edges are neighbours); `dead edge` treats everything off the board as dead, so a Gosper gun's gliders leave instead of eventually hitting the gun.
-- Boards are 84x104 cells of 4 pixels; small patterns use 42x52 cells of 8 pixels.
+- **It opens with a film**: five cells and one rule, and then the camera pulls back. After that come a snowflake (today's, the same on every device with its clock set), a random soup, ten classic patterns, and your own drawing. Left and Right choose.
+- **No edges.** A pattern gets as much room as it needs. `W` gives you a board instead, with edges that touch or with walls.
+- **Zoom** from one cell to a dot that is millions of cells wide. The camera stays with the pattern by itself until you take over.
+- **Back in time**, one generation or a hundred, all the way to the beginning.
+- **It notices the end**: when everything has died, when the number of cells repeats, and when something grows for ever.
+- **Draw your own.** The editor says what the rule will do to the cell under the cursor, drops ready-made patterns, and undoes 40 changes. Your last drawing is kept.
+- **Records**: the longest random run, and the ten-cell challenge: draw 10 cells or fewer that go on longest.
 
 ## Keys
 
-| Screen | Keys |
-|---|---|
-| Opening screen | Left/Right (or Up/Down) choose, Enter watch, E change it, R another random one, W edge rule, Backspace or F4 leave |
-| Running | Space pause/run, Right/Left faster and slower (1 to 133 generations a second), Up a hundred generations ahead, R start over (the same pattern or drawing, or a new random board), E editor, T trail, W edge rule, Backspace or F4 back |
-| Paused | Left one generation back, Right or Enter one forward, the rest as above |
-| Editor | Arrows move, Enter or Space toggle a cell, 1 to 9 and 0 drop a pattern, U undo, C clear, F1 run, Backspace or F4 done (still paused if it was). A changed board starts again at generation 0 |
+`∴` opens the system menu and never reaches the app.
 
-The menu key (centre of the D-pad) is consumed by Xous and never reaches the app.
+| Where | Key | Action |
+|---|---|---|
+| Opening page | ← → | The next thing |
+| | Enter | Watch it closely |
+| | `E` | Draw, starting from it |
+| | `R` | Another random one, or from the beginning |
+| Watching | Space, Enter | Stop and go |
+| | `1` to `9` | How fast, from 1 to 320 generations a second. `+` `-` a step |
+| | `,` `.` | One generation back, one on |
+| | `<` `>` | A hundred back, a hundred on |
+| | `Z` `X` | Closer, farther |
+| | arrows | Look around |
+| | `F` | See everything, and stay with it |
+| | `T` | Dots where something once lived |
+| | `W` | No edges, edges that touch, walls. It starts again |
+| | `R` | From the beginning (soup and snowflakes: a new one) |
+| | `E` | Draw |
+| Drawing | arrows, Enter | Move; put a cell or take it away |
+| | `1` to `9`, `0` | Drop a pattern |
+| | `U` `C` | Undo, clear |
+| | F1 | Run it |
+| Everywhere | `N` | Night or day |
+| | `?` | All keys |
+| | Backspace, F4 | Back; from the opening page, leave |
 
-## How it stays quick
+## Nothing flashes
 
-- 32 cells are stepped at once: neighbours are counted with a few additions of single bits (`core/src/grid.rs`). A generation takes about 0.2 ms on the device's processor, down from 10 ms.
-- A step leaves behind which cells changed, and only those are painted, as joined runs.
-- The numbers and the chart are rectangles, not text, so a counter costs a few pixels.
-- Measured in an emulator that counts instructions, for a random soup: about 40 ms of work a frame, most of it painting the cells that changed. That was 63 ms, without the chart. Real hardware is slower.
-- The pump runs only while the app is in front and something moves.
+Fast flashing of a large area can cause seizures, and Life can flash. Every picture passes a check (`core/src/calm.rs`) before it is shown: no more than a fifth of the screen turns light and dark more than three times in any second. A picture that would do it waits, while the universe goes on. There is no switch for it.
 
 ## Storage
 
-PDDB dictionary `life`: `best`, the two records, as JSON with a `version` (if it can't be read it is left alone), and `drawing`, your last drawing in the run length format (RLE) other Life programs read.
+PDDB dictionary `life`:
+
+- `best`: the two records, as JSON with a `version`. The same as in 0.1.
+- `drawing`: your last drawing in the run length format (RLE) other Life programs read, with its place. Drawings from 0.1 open.
+- `looks`: night or day.
+
+What can't be read is left alone, and the app says so when it can't save because of it.
 
 ## Limitations
 
-- **Not tested on a real device.** It has been run on Xous in an emulator, with host tests for everything in `core/`.
-- Your drawing is one board; there is no shelf of them.
+- Never run on a real device.
+- Memory ends somewhere: a pattern may cover 400 tiles of 32 by 32 cells, or more if there is enough order in it. When it can't go on, it says so.
+- "Settled" is judged by the number of cells: it has to repeat for 240 generations at least, with a period of 60 at most. Two gliders far apart that will meet much later can fool it. If they do meet, it takes the word back.
 
 ## Building
 
 ```bash
-bin/integrate --xous-root ~/xous-core --grade ~/Dev/precursor/precursor-life
+bin/integrate --xous-root ~/xous-core --grade <this folder>
 ```
 
-Host tests alone: `cd core && cargo test`.
+Host tests alone: `cd core && cargo test --release`. Pictures without a device: `cargo run --release --example look -- <folder> .1 =first E .100 =later`.
 
 ## Layout
 
 ```
-core/src/lib.rs        the board, edge rules, seeding, going back
-core/src/grid.rs       the word-at-a-time B/S engine
-core/src/history.rs    what each generation changed, in a fixed amount of memory
-core/src/watch.rs      notices when a board has died or repeats
-core/src/pulse.rs      the population chart
-core/src/numerals.rs   digits and a star made of rectangles
-core/src/rle.rs        drawings as text
-core/src/patterns.rs   pattern tables
-core/src/best.rs       records
-core/src/tests.rs      rule truth table, engine against cell-by-cell counting, known patterns, history, records
-src/main.rs, app.rs    GAM registration, pump speed/focus control, keys, drawing
-capture.py             Renode capture sequence (not yet run)
+core/src/field.rs      the engine for chaos: tiles of 32x32 cells, only where something happens
+core/src/hash.rs       the engine for order: HashLife in a fixed amount of memory
+core/src/universe.rs   both together, and the past
+core/src/watch.rs      notices how a run ends
+core/src/view.rs       the camera, and drawing cells at any size
+core/src/calm.rs       no flashing
+core/src/glass.rs      the screen: only what changed is painted
+core/src/desk.rs       pages, keys, speed, what is kept
+core/src/screens.rs    every page
+core/src/{pack,rle,starts,patterns,best,pulse,say,font,picture}.rs
+core/tests/            engines against a plain one, old saves, random keys, flashing, memory
+src/main.rs, app.rs    GAM registration, pump, painting
 ```
-
-Game of Death (`precursor-death`) runs the same grid with arbitrary B/S rules; `grid.rs`, `history.rs`, `watch.rs`, `pulse.rs` and `numerals.rs` are the same files there.
 
 ## Author
 

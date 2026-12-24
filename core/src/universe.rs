@@ -9,25 +9,29 @@
 
 use crate::field::{Field, Full, Walls};
 use crate::hash::{Hash, Stop};
-use crate::pack::{Bounds, Pack};
+use crate::pack::{Block, Bounds, Pack};
 use crate::watch::{Outcome, Watch};
 
-/// Tiles of the field and nodes of the quadtree: 117 and 148 KB, never both at once.
+/// Tiles of the field and nodes of the quadtree: 117 and 134 KB, never both at once.
 pub const TILES: usize = 400;
-pub const NODES: usize = 10_000;
+pub const NODES: usize = 9_000;
 /// Blocks that are handed from one to the other at most.
-const BLOCKS: usize = 3000;
+const BLOCKS: usize = crate::rle::MOST;
 /// The past may take this much memory.
 const PAST_BYTES: usize = 36 * 1024;
 /// Generations from one snapshot to the next while going step by step.
 const MARK_EVERY: u64 = 64;
 /// What the field needs for a tile and for a generation, in the units the quadtree
 /// counts in: a hundred instructions. Measured in an emulator.
-const TILE_UNITS: u64 = 18;
-const STEP_UNITS: u64 = 20;
+const TILE_UNITS: u64 = 35;
+const STEP_UNITS: u64 = 100;
+/// One piece of work in the quadtree.
+const NODE_UNITS: u64 = 3;
 /// A way that costs the field less than this is walked: 50 ms.
 pub const SHORT: u64 = 50_000;
 
+// There is only ever one of these, so a box would save nothing.
+#[allow(clippy::large_enum_variant)]
 enum Space {
     Field(Field),
     Hash(Hash),
@@ -106,20 +110,17 @@ impl Universe {
         }
     }
 
-    /// Generation 0 of something new. False if it is too big: then nothing changed.
+    /// Generation 0 of something new. False if it is too big: then it is empty here.
     pub fn begin(&mut self, cells: Pack, walls: Option<Walls>) -> bool {
-        let before = self.space.take();
-        match Self::hold(&cells, walls) {
-            Some(s) => {
-                *self = Self { space: Some(s), start: Some(cells), walls, short: self.short, ..Self::new() };
-                self.look();
-                true
-            }
-            None => {
-                self.space = before;
-                false
-            }
+        // The old one goes first: there is no room for two.
+        *self = Self { walls, short: self.short, ..Self::new() };
+        self.space = Self::hold(&cells, walls);
+        let ok = self.space.is_some();
+        if ok {
+            self.start = Some(cells);
+            self.look();
         }
+        ok
     }
 
     /// Generation 0 of something that only the quadtree can hold.
@@ -218,7 +219,7 @@ impl Universe {
     /// All cells, if there are not too many.
     pub fn pack(&self) -> Option<Pack> {
         match self.space.as_ref() {
-            Some(Space::Field(f)) => Some(f.pack()),
+            Some(Space::Field(f)) => f.pack_within(BLOCKS),
             Some(Space::Hash(h)) => h.pack(BLOCKS),
             None => Some(Pack::default()),
         }
@@ -239,14 +240,6 @@ impl Universe {
         }
     }
 
-    /// The quadtree, for a file.
-    pub fn as_hash<R>(&self, f: impl FnOnce(&Hash) -> R) -> Option<R> {
-        match self.space.as_ref()? {
-            Space::Hash(h) => Some(f(h)),
-            Space::Field(s) => Hash::from_pack(&s.pack(), NODES).ok().map(|h| f(&h)),
-        }
-    }
-
     // ---- drawing by hand ---------------------------------------------------------
 
     /// Change one cell. False if there is no room.
@@ -256,7 +249,7 @@ impl Universe {
             f.set_walls(self.walls);
             self.space = Some(Space::Field(f));
         }
-        let ok = self.to_field()
+        let ok = self.use_field()
             && match &mut self.space {
                 Some(Space::Field(f)) => f.set(x, y, alive).is_ok(),
                 _ => false,
@@ -267,18 +260,16 @@ impl Universe {
 
     /// Put other cells in place of all these. False if they don't fit: then nothing changed.
     pub fn replace(&mut self, cells: &Pack) -> bool {
-        let before = self.space.take();
-        match Self::hold(cells, self.walls) {
-            Some(s) => {
-                self.space = Some(s);
-                self.rewritten();
-                true
-            }
-            None => {
-                self.space = before;
-                false
-            }
+        // There is no room for both, so the old one waits as blocks.
+        let Some(before) = self.pack() else { return false };
+        self.space = None;
+        self.space = Self::hold(cells, self.walls);
+        let ok = self.space.is_some();
+        if !ok {
+            self.space = Self::hold(&before, self.walls);
         }
+        self.rewritten();
+        ok
     }
 
     /// Somebody interfered: past and future are no longer known.
@@ -289,18 +280,10 @@ impl Universe {
         self.counted = None;
     }
 
-    /// What is there now becomes generation 0.
-    pub fn begin_here(&mut self) {
-        self.age = 0;
-        self.start = self.pack();
-        self.rewritten();
-        self.look();
-    }
-
     // ---- changing engines -----------------------------------------------------------
 
     /// False if it is too much for the field.
-    fn to_field(&mut self) -> bool {
+    fn use_field(&mut self) -> bool {
         match self.space.take() {
             Some(Space::Hash(h)) => {
                 let Some(p) = h.pack(BLOCKS) else {
@@ -327,10 +310,13 @@ impl Universe {
         }
     }
 
-    fn to_hash(&mut self) -> bool {
+    fn use_hash(&mut self) -> bool {
         match self.space.take() {
             Some(Space::Field(f)) => {
-                let p = f.pack();
+                let Some(p) = f.pack_within(BLOCKS) else {
+                    self.space = Some(Space::Field(f));
+                    return false;
+                };
                 drop(f);
                 match Hash::from_pack(&p, NODES) {
                     Ok(h) => {
@@ -425,7 +411,7 @@ impl Universe {
 
     /// The field, step by step. `None` if there is no room and the quadtree has none either.
     fn walk(&mut self, to: u64, units: u64, note: &mut impl FnMut(u64, u64)) -> Option<u64> {
-        if !self.to_field() {
+        if !self.use_field() {
             // It has grown too big for the field: the quadtree has to do it.
             self.tuner.walking = false;
             self.tuner.big = true;
@@ -445,7 +431,7 @@ impl Universe {
                     return None;
                 }
                 // It may fit there: big, but in good order.
-                return Some(used + 1).filter(|_| self.to_hash());
+                return Some(used + 1).filter(|_| self.use_hash());
             }
             used += STEP_UNITS + (f.worked - before) * TILE_UNITS;
             self.age += 1;
@@ -465,7 +451,7 @@ impl Universe {
 
     /// One step of the quadtree, or part of one.
     fn leap(&mut self, to: u64, units: u64) -> Option<u64> {
-        if !self.to_hash() {
+        if !self.use_hash() {
             self.tuner.unfit = true;
             self.tuner.walking = true;
             return matches!(self.space, Some(Space::Field(_))).then_some(1);
@@ -477,9 +463,9 @@ impl Universe {
         let speed = t.reach.min(fits).min(if self.age == 0 { 63 } else { self.age.trailing_zeros() as u8 }).min(56);
         let Some(Space::Hash(h)) = &mut self.space else { return None };
         let before = h.worked;
-        let allowed = units.min(t.left.max(1)).min(u32::MAX as u64) as u32;
+        let allowed = (units.min(t.left) / NODE_UNITS).clamp(1, u32::MAX as u64) as u32;
         let r = h.step(speed, allowed);
-        let used = (h.worked - before).max(1);
+        let used = (h.worked - before).max(1) * NODE_UNITS;
         t.cost += used;
         t.left = t.left.saturating_sub(used);
         match r {
@@ -498,7 +484,7 @@ impl Universe {
                 // Not even one generation: only the field can go on.
                 t.unfit = true;
                 t.walking = true;
-                return self.to_field().then_some(used);
+                return self.use_field().then_some(used);
             }
             Err(Stop::Edge) => return None,
         }
@@ -537,17 +523,13 @@ impl Universe {
         if self.past.iter().any(|p| p.0 == self.age) {
             return;
         }
+        const MOST: usize = PAST_BYTES / 4 / core::mem::size_of::<Block>();
         let p = match &self.space {
-            Some(Space::Field(f)) => f.pack(),
-            Some(Space::Hash(h)) => match h.pack(500) {
-                Some(p) => p,
-                None => return,
-            },
-            None => return,
+            Some(Space::Field(f)) => f.pack_within(MOST),
+            Some(Space::Hash(h)) => h.pack(MOST),
+            None => None,
         };
-        if p.bytes() > PAST_BYTES / 4 {
-            return;
-        }
+        let Some(p) = p else { return };
         let i = self.past.partition_point(|q| q.0 < self.age);
         self.past.insert(i, (self.age, p));
         // Too much: forget where they are closest together, for how long ago it was.
@@ -575,7 +557,9 @@ impl Universe {
             (_, Some(p)) => (0, p),
             _ => return false,
         };
-        let Some(s) = Self::hold(p, self.walls) else { return false };
+        let p = p.clone();
+        self.space = None;
+        let Some(s) = Self::hold(&p, self.walls) else { return false };
         (self.space, self.age, self.counted) = (Some(s), age, None);
         self.tuner = Tuner::default();
         true

@@ -36,7 +36,7 @@ impl Start {
 
     pub fn about(&self) -> &'static str {
         match self {
-            Start::Film => "the R-pentomino, 1970",
+            Start::Film => "the R-pentomino",
             Start::Snowflake => "a new one every day",
             Start::Soup => "a quarter of the cells alive",
             Start::Pattern(i) => PATTERNS[*i].about,

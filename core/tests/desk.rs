@@ -89,6 +89,30 @@ fn everything_kept_by_0_1_opens() {
     }
 }
 
+/// Not a test: writes real saves of this version, to be kept for ever.
+/// `cargo test --release --test desk -- --ignored`
+#[test]
+#[ignore]
+fn keep_the_saves_of_this_version() {
+    let m = with(&[("best", include_bytes!("saves/0.1.0/best.json"))]);
+    let mut d = desk(&m);
+    // Day instead of night, and a glider, an acorn and one cell far to the left.
+    keys(&mut d, &format!("n{LEFT}\r6{}3{}\r\u{8}", RIGHT.to_string().repeat(20), LEFT.to_string().repeat(70)));
+    let to = format!("tests/saves/{}", env!("CARGO_PKG_VERSION"));
+    std::fs::create_dir_all(&to).unwrap();
+    m.all.borrow().iter().for_each(|(k, b)| std::fs::write(format!("{to}/{k}"), b).unwrap());
+    let cells: String = d.drawing.as_ref().unwrap().0.cells().map(|(x, y)| format!("{x} {y}\n")).collect();
+    std::fs::write(format!("{to}/cells.txt"), cells).unwrap();
+}
+
+#[test]
+fn everything_kept_by_0_2_opens() {
+    let m = with(&[("best", include_bytes!("saves/0.2.0/best")), ("drawing", include_bytes!("saves/0.2.0/drawing")), ("looks", include_bytes!("saves/0.2.0/looks"))]);
+    let d = desk(&m);
+    assert_eq!((d.best.random, d.best.drawing, d.best.cells, d.night), (4213, 1875, 7, false));
+    assert_eq!(common::cells(&d.drawing.as_ref().unwrap().0), listed(include_str!("saves/0.2.0/cells.txt")));
+}
+
 #[test]
 fn damaged_files_are_left_alone() {
     for bad in [&b""[..], b"\xff\xfe", b"x = 84", b"x = 84, y = 104\n3o", b"x = 9999999, y = 3\n!", b"#CXRLE Pos=99999999999,0\nx = 3, y = 3\no!", b"{\"version\":9}"] {

@@ -33,7 +33,8 @@ impl Pulse {
     /// in the gap in front of the newest one. Life of any size shows at least one dot.
     pub fn column(&self, x: usize, full: u32) -> Option<u32> {
         let at = self.n % WIDE;
-        if x >= self.n.min(WIDE) || (self.n >= WIDE && (x + WIDE - at) % WIDE < 3) {
+        // One count alone is no curve.
+        if self.n < 2 || x >= self.n.min(WIDE) || (self.n >= WIDE && (x + WIDE - at) % WIDE < 3) {
             return None;
         }
         Some((self.past[x] as u64 * full as u64).div_ceil(self.top as u64).min(full as u64) as u32)

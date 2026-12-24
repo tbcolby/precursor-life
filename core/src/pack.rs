@@ -2,6 +2,7 @@
 //! other, and how the past, your drawings and the undo list are kept.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 /// One block: its place in blocks, and its cells, row by row from the top, the
 /// lowest bit of each byte on the left.
@@ -12,9 +13,10 @@ pub struct Block {
     pub bits: u64,
 }
 
-/// Sorted by row and column, with no empty blocks and none twice.
+/// Sorted by row and column, with no empty blocks and none twice. A clone is the same
+/// one again and takes no memory.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Pack(Vec<Block>);
+pub struct Pack(Rc<Vec<Block>>);
 
 /// Corners of a box around cells, both inside.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,15 +49,30 @@ impl Pack {
             same
         });
         b.shrink_to_fit();
-        Self(b)
+        Self(Rc::new(b))
     }
 
     pub fn from_cells(cells: impl IntoIterator<Item = (i32, i32)>) -> Self {
-        let mut m = BTreeMap::new();
+        // No limit, so there is always an answer.
+        Self::from_cells_within(cells, usize::MAX).unwrap_or_default()
+    }
+
+    /// `None` if it takes more than `most` blocks. Cells may come in any order, but row
+    /// by row it takes the least memory: only one row of blocks is open at a time.
+    pub fn from_cells_within(cells: impl IntoIterator<Item = (i32, i32)>, most: usize) -> Option<Self> {
+        let (mut out, mut open, mut row) = (Vec::new(), BTreeMap::new(), 0);
         for (x, y) in cells {
-            *m.entry((y >> 3, x >> 3)).or_insert(0u64) |= 1 << ((y & 7) * 8 + (x & 7));
+            if y >> 3 != row {
+                out.extend(std::mem::take(&mut open).into_iter().map(|(x, bits)| Block { y: row, x, bits }));
+                row = y >> 3;
+            }
+            *open.entry(x >> 3).or_insert(0u64) |= 1 << ((y & 7) * 8 + (x & 7));
+            if out.len() + open.len() > most {
+                return None;
+            }
         }
-        Self(m.into_iter().map(|((y, x), bits)| Block { y, x, bits }).collect())
+        out.extend(open.into_iter().map(|(x, bits)| Block { y: row, x, bits }));
+        Some(Self::from_blocks(out))
     }
 
     pub fn blocks(&self) -> &[Block] { &self.0 }
@@ -70,6 +87,18 @@ impl Pack {
     pub fn cells(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
         self.0.iter().flat_map(|b| (0..64).filter(|i| b.bits >> i & 1 == 1).map(|i| (b.x * 8 + (i & 7), b.y * 8 + (i >> 3))))
     }
+
+    /// The live cells of one row, from the left.
+    pub fn row(&self, y: i32) -> impl Iterator<Item = i32> + '_ {
+        let from = self.0.partition_point(|b| b.y < y >> 3);
+        self.0[from..].iter().take_while(move |b| b.y == y >> 3).flat_map(move |b| {
+            let bits = (b.bits >> ((y & 7) * 8)) as u8;
+            (0..8).filter(move |i| bits >> i & 1 == 1).map(|i| b.x * 8 + i)
+        })
+    }
+
+    /// Rows with something in them, as rows of blocks from the top.
+    pub fn block_rows(&self) -> impl Iterator<Item = i32> + '_ { self.0.chunk_by(|a, b| a.y == b.y).map(|c| c[0].y) }
 
     pub fn get(&self, x: i32, y: i32) -> bool {
         self.0.binary_search_by_key(&(y >> 3, x >> 3), |b| (b.y, b.x)).is_ok_and(|i| self.0[i].bits >> ((y & 7) * 8 + (x & 7)) & 1 == 1)
@@ -89,7 +118,7 @@ impl Pack {
     }
 
     /// Both together.
-    pub fn with(&self, other: &Pack) -> Pack { Self::from_blocks(self.0.iter().chain(&other.0).copied().collect()) }
+    pub fn with(&self, other: &Pack) -> Pack { Self::from_blocks(self.0.iter().chain(other.0.iter()).copied().collect()) }
 }
 
 impl Block {

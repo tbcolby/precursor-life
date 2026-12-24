@@ -1,0 +1,18 @@
+# Changes
+
+## 0.2.0: No edges
+
+- **The universe has no edges any more.** A pattern gets as much room as it needs, and gliders really fly away. The board of 0.1 is still there, for every pattern: `W` gives you edges that touch, or walls.
+- **Zoom**, from one cell as large as a fingertip to a dot that is millions of cells wide. `Z` closer, `X` farther, the arrows look around, and a ruler says how far it is across. Left alone, the camera stays with the pattern by itself; `F` shows everything.
+- **It opens with a film**: five cells, one simple rule, and then the camera pulls back.
+- **Night**: light cells on a dark sky. `N` gives you paper again, and it is remembered.
+- **Back as far as you like.** `,` goes one generation back and `<` a hundred, all the way to the beginning. 0.1 forgot after a while.
+- **Nothing flashes.** Every picture is checked before it is shown: no large part of the screen turns light and dark more than three times a second, however fast the board or your fingers are.
+- Settled is said when it is true for a universe without edges too: when the number of cells repeats, even while gliders fly on. If something never ends, it says how it grows.
+- Keys that changed: the arrows move the camera, so speed is on `1` to `9`, and going back and forward on `,` and `.`.
+- Your drawing and your records from 0.1 are where you left them.
+- Memory, screens included: up to 133 KB for everything that comes with the app, and up to 295 KB when a huge pattern fills all there is. Counted on a Mac by a test that fails at 320 KB.
+
+## 0.1.0
+
+- A living board that opens by itself, ten patterns, a snowflake for every day, an editor, records, and the way back.

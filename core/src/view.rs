@@ -8,7 +8,8 @@ use crate::universe::Universe;
 const CLOSE: [i32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
 /// Closest and farthest.
 pub const NEAR: i8 = CLOSE.len() as i8 - 1;
-pub const FAR: i8 = -56;
+/// Farther out the edges of the screen would no longer fit in 64 bits.
+pub const FAR: i8 = -54;
 /// From this size on empty cells can keep a footprint.
 const PRINTS: i32 = 3;
 
@@ -81,7 +82,7 @@ impl View {
 
     /// See all of a box, comfortably.
     pub fn show(&mut self, b: &Bounds, w: i32, h: i32, most: i8) {
-        self.zoom = Self::fitting(b, w, h, 70, most);
+        self.zoom = Self::fitting(b, w, h, 80, most);
         (self.x, self.y) = (b.x0 + (b.width() / 2) as i64, b.y0 + (b.height() / 2) as i64);
     }
 

@@ -340,7 +340,7 @@ impl<S: Shelf> Desk<S> {
         let walls = self.walls();
         let mut eye = Eye::default();
         if let Some(w) = walls {
-            eye.show(&crate::pack::Bounds { x0: 0, y0: 0, x1: w.w as i64 - 1, y1: w.h as i64 - 1 }, crate::screens::WIDE, SKY + SKY / 3, NEAR);
+            eye.show(&crate::pack::Bounds { x0: 0, y0: 0, x1: w.w as i64 - 1, y1: w.h as i64 - 1 }, crate::screens::WIDE, SKY, NEAR);
         } else if let Some(b) = cells.bounds() {
             eye.show(&b, crate::screens::WIDE, SKY, NEAR - 1);
         } else {

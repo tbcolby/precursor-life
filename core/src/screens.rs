@@ -10,7 +10,7 @@ use crate::say::{commas, short};
 use crate::starts::Start;
 use crate::view::{self, Style};
 
-pub const WIDE: i32 = 336;
+pub const WIDE: i32 = 336; // lint-allow(hardcoded-screen): width of the layout; the shell sizes the picture from the canvas
 const LEFT: i32 = 8;
 const RIGHT: i32 = WIDE - 8;
 
@@ -60,7 +60,7 @@ fn on_sky(p: &mut Picture, x: i32, y: i32, face: Face, night: bool, text: &str) 
 fn ruler<S: Shelf>(p: &mut Picture, d: &Desk<S>) {
     let (dots, c) = (d.eye.dots() as u64, d.eye.coarse());
     // The longest round number that fits.
-    let long = |n: u64| (n >> c).saturating_mul(dots) + ((n & ((1 << c) - 1)) * dots >> c);
+    let long = |n: u64| (n >> c).saturating_mul(dots) + (((n & ((1 << c) - 1)) * dots) >> c);
     let mut best = (1u64, long(1));
     let mut ten = 1u64;
     'all: loop {

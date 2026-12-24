@@ -1,0 +1,111 @@
+//! All the memory the app takes, screens included, over long and unkind use. On the
+//! device the pointers are half as long, so it takes a little less there.
+mod common;
+use common::*;
+use life_core::desk::{Desk, Refused, Shelf};
+use life_core::glass::Glass;
+use life_core::pack::Pack;
+use life_core::screens;
+use precursor_appkit_core::keys::Key;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+struct Count;
+static NOW: AtomicUsize = AtomicUsize::new(0);
+static MOST: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for Count {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        MOST.fetch_max(NOW.fetch_add(l.size(), Relaxed) + l.size(), Relaxed);
+        unsafe { System.alloc(l) }
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        NOW.fetch_sub(l.size(), Relaxed);
+        unsafe { System.dealloc(p, l) }
+    }
+}
+
+#[global_allocator]
+static A: Count = Count;
+
+/// A shelf with one drawing.
+struct Nothing(Vec<u8>);
+
+impl Shelf for Nothing {
+    fn read(&self, key: &str) -> Result<Option<Vec<u8>>, Refused> { Ok((key == "drawing" && !self.0.is_empty()).then(|| self.0.clone())) }
+
+    fn write(&mut self, _: &str, _: &[u8]) -> Result<(), Refused> { Ok(()) }
+}
+
+/// The most since the last time, and that it is little enough.
+fn within(name: &str, before: usize) {
+    let most = (MOST.swap(NOW.load(Relaxed), Relaxed) - before) / 1024;
+    println!("MEMORY {name}: most {most} KB");
+    assert!(most < 320, "{name}: {most} KB");
+}
+
+fn hard(name: &str, side: i32) {
+    let mut dice = Dice(seed(51));
+    let soup = Pack::from_cells((0..side * side).flat_map(|i| (0..24 * 24).map(move |k| (i % side * 40 + k % 24, i / side * 40 + k / 24))).filter(|_| dice.roll(3) == 0).collect::<Vec<_>>());
+    let file = life_core::rle::drawing(&soup, life_core::rle::BOARD).into_bytes();
+    drop(soup);
+    let before = NOW.load(Relaxed);
+    MOST.store(before, Relaxed);
+    let mut d = Desk::new(Nothing(file), 5, Some(20_000));
+    let mut g = Glass::new(screens::WIDE, 503);
+    for c in "\u{2190}\r9".chars() {
+        d.on_key(Key::from_char(c).unwrap());
+    }
+    let mut most = 0;
+    for i in 0..500 {
+        d.tick();
+        g.show(i * 100, |p| screens::draw(&mut d, p), |_, _| ());
+        most = most.max(d.universe.bytes());
+    }
+    println!("HARD {name}: page {:?}, generation {}, {} alive, universe {most} bytes at most, says {:?}", d.page, d.universe.age(), d.universe.population(), d.say);
+    within(name, before);
+}
+
+/// One test alone in this file: others would be counted too.
+#[test]
+fn it_never_needs_more_than_320_kb() {
+    // Soups far apart: one that just fits the field, one that outgrows it, and one that
+    // is too much for everything.
+    for (name, side) in [("fits", 9), ("outgrows it", 14), ("too much", 24)] {
+        hard(name, side);
+    }
+    let before = NOW.load(Relaxed);
+    MOST.store(before, Relaxed);
+    let mut d = Desk::new(Nothing(Vec::new()), 5, Some(20_000));
+    let mut g = Glass::new(screens::WIDE, 503);
+    let mut now = 0;
+    let mut boxes = Vec::new();
+    let mut play = |d: &mut Desk<Nothing>, keys: &str, ticks: u32| {
+        for i in 0..keys.chars().count() as u32 + ticks {
+            match keys.chars().nth(i as usize) {
+                Some(c) => drop(d.on_key(Key::from_char(c).unwrap()) == life_core::desk::Action::Leave),
+                None => drop(d.tick()),
+            }
+            now += 100;
+            boxes.clear();
+            g.show(now, |p| screens::draw(d, p), |a, _| if boxes.len() < 64 { boxes.push(a) });
+        }
+    };
+    let part = |name: &str| within(name, before);
+    play(&mut d, "", 400);
+    part("opening");
+    // Soup, drawn over, run long and back.
+    play(&mut d, "\u{2192}\u{2192}\r9xxf", 900);
+    play(&mut d, "<<<<<<<,,,>>>", 100);
+    part("soup");
+    let mut dice = Dice(seed(50));
+    play(&mut d, "e", 0);
+    for _ in 0..400 {
+        let c = ['1', '3', '4', '5', '\u{2190}', '\u{2191}', '\u{2192}', '\u{2193}', 'u'][dice.roll(9) as usize];
+        play(&mut d, &c.to_string().repeat(1 + dice.roll(9) as usize), 0);
+    }
+    part("drawing");
+    play(&mut d, "\u{11}9", 2000);
+    part("running that");
+}

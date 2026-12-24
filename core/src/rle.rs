@@ -5,8 +5,9 @@ use crate::pack::Pack;
 
 /// Farther out than this nothing is read.
 const FAR: i32 = 1 << 20;
-/// More cells than this are not read.
-const MOST: usize = 60_000;
+/// A drawing of more blocks of eight by eight than this is not read, and not kept:
+/// 32 KB.
+pub const MOST: usize = 2000;
 
 /// What a drawing was made on: 0.1 had boards, of two sizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,8 +33,6 @@ pub fn drawing(p: &Pack, board: Board) -> String {
 /// `bob$2bo$3o!`, in lines of 70 letters at most.
 fn body(p: &Pack, out: &mut String) {
     let Some(b) = p.bounds() else { return out.push('!') };
-    let mut cells: Vec<(i32, i32)> = p.cells().map(|(x, y)| (y, x)).collect();
-    cells.sort_unstable();
     let mut line = 0;
     let mut put = |out: &mut String, n: i32, c: char| {
         if n > 0 {
@@ -47,21 +46,21 @@ fn body(p: &Pack, out: &mut String) {
         }
     };
     let (mut x, mut y) = (b.x0 as i32, b.y0 as i32);
-    let mut i = 0;
-    while i < cells.len() {
-        let (cy, cx) = cells[i];
-        let mut n = 1;
-        while cells.get(i + n) == Some(&(cy, cx + n as i32)) {
-            n += 1;
+    for cy in p.block_rows().flat_map(|r| r * 8..r * 8 + 8) {
+        let mut row = p.row(cy).peekable();
+        while let Some(cx) = row.next() {
+            let mut n = 1;
+            while row.next_if_eq(&(cx + n)).is_some() {
+                n += 1;
+            }
+            if cy > y {
+                put(out, cy - y, '$');
+                (x, y) = (b.x0 as i32, cy);
+            }
+            put(out, cx - x, 'b');
+            put(out, n, 'o');
+            x = cx + n;
         }
-        if cy > y {
-            put(out, cy - y, '$');
-            (x, y) = (b.x0 as i32, cy);
-        }
-        put(out, cx - x, 'b');
-        put(out, n as i32, 'o');
-        x = cx + n as i32;
-        i += n;
     }
     out.push('!');
 }
@@ -91,28 +90,66 @@ pub fn read_drawing(text: &str) -> Option<(Pack, Board)> {
     if !ok(&board) || !(-FAR..=FAR).contains(&at.0) || !(-FAR..=FAR).contains(&at.1) {
         return None;
     }
-    let cells = read_body(rest, size)?;
-    Some((Pack::from_cells(cells.into_iter().map(|(x, y)| (x + at.0, y + at.1))), board))
+    let mut body = Body { letters: rest.chars(), size, x: 0, y: 0, left: 0, end: None };
+    let p = Pack::from_cells_within(body.by_ref().map(|(x, y)| (x + at.0, y + at.1)), MOST)?;
+    // It has to end with its own end, not with a mistake or in the middle.
+    (body.end == Some(true)).then_some((p, board))
 }
 
-fn read_body(body: &str, size: Board) -> Option<Vec<(i32, i32)>> {
-    let (mut x, mut y, mut n, mut cells) = (0i32, 0i32, 0i32, Vec::new());
-    for c in body.chars().filter(|c| !c.is_whitespace()) {
-        if let Some(d) = c.to_digit(10) {
-            n = n.checked_mul(10)?.checked_add(d as i32).filter(|n| *n <= FAR)?;
-            continue;
-        }
-        let run = std::mem::take(&mut n).max(1);
-        match c {
-            'b' => x = (x + run).min(FAR * 2),
-            'o' if x + run <= size.w && y < size.h && cells.len() + run as usize <= MOST => {
-                cells.extend((x..x + run).map(|x| (x, y)));
-                x += run;
+/// Reads one live cell after the other, so that they are never all in memory.
+struct Body<'a> {
+    letters: std::str::Chars<'a>,
+    size: Board,
+    x: i32,
+    y: i32,
+    /// Cells of a run that are still to come.
+    left: i32,
+    /// Over, and whether as it should.
+    end: Option<bool>,
+}
+
+impl Body<'_> {
+    /// Up to the next run of live cells. `None` if something is wrong.
+    fn go_on(&mut self) -> Option<()> {
+        let mut n = 0i32;
+        loop {
+            let c = self.letters.next()?;
+            if c.is_whitespace() {
+                continue;
             }
-            '$' => (x, y) = (0, (y + run).min(FAR * 2)),
-            '!' => return Some(cells),
-            _ => return None,
+            if let Some(d) = c.to_digit(10) {
+                n = n.checked_mul(10)?.checked_add(d as i32).filter(|n| *n <= FAR)?;
+                continue;
+            }
+            let run = std::mem::take(&mut n).max(1);
+            match c {
+                'b' => self.x = (self.x + run).min(FAR * 2),
+                '$' => (self.x, self.y) = (0, (self.y + run).min(FAR * 2)),
+                'o' if self.x + run <= self.size.w && self.y < self.size.h => {
+                    self.left = run;
+                    return Some(());
+                }
+                '!' => {
+                    self.end = Some(true);
+                    return Some(());
+                }
+                _ => return None,
+            }
         }
     }
-    None // cut short
+}
+
+impl Iterator for Body<'_> {
+    type Item = (i32, i32);
+
+    fn next(&mut self) -> Option<(i32, i32)> {
+        if self.left == 0 && self.end.is_none() && self.go_on().is_none() {
+            self.end = Some(false);
+        }
+        if self.end.is_some() {
+            return None;
+        }
+        (self.left, self.x) = (self.left - 1, self.x + 1);
+        Some((self.x - 1, self.y))
+    }
 }

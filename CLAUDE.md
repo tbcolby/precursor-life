@@ -1,10 +1,10 @@
 # Life build notes
 
-- Engine in `core/src/grid.rs`: one bit a cell, 32 cells at a time, any B/S rule (Life passes B3/S23). `Life::step` in `lib.rs` adds the history, the fingerprint and the trail. `neighbours` counts one cell, for the editor and to test the engine against.
-- `grid.rs`, `history.rs`, `watch.rs`, `pulse.rs` and `numerals.rs` are shared with `precursor-death` by copy: change both.
-- The history must never grow past its room: a doubling `VecDeque` killed the app (512 KB limit).
-- `outcome()` is known only at the furthest generation reached, so going back and forward names the same one.
-- Patterns in `core/src/patterns.rs`; tests check each against known behaviour (Pulsar 48 cells period 3, LWSS period 4, Diehard dies at gen 130, Gosper gun 36/41/46). `Pattern::small` ones get the board with big cells.
-- Shell: `View::Select` is the opening screen and animates too, until `quiet` reaches `SHOW_REST`. Speed changes reach the pump via `App::interval_ms()`.
-- Seeds: TRNG (or the date, for today's snowflake) gives a u32, `entropy::SimRng` makes the board.
-- Tests: `cd core && cargo test`.
+- All logic and every picture come from `core/`; `src/` only moves keys, bytes and boxes.
+- Two engines, never both in memory: `field.rs` (step by step) and `hash.rs` (leaps). `universe.rs` chooses. `tests/engines.rs` holds both against a plain stepper in `tests/common`.
+- A step of the quadtree either happens or doesn't: on `Full` or `Tired` the universe is unchanged. Everything a step still needs is in `held`, because `find` may collect at any time.
+- Going back is a snapshot plus running forward again; nothing is stored per generation.
+- Every picture goes through `glass.rs`, which asks `calm.rs`. Never paint past it.
+- `font.rs` and `picture.rs` came from precursor-studio.
+- Saves: real files of every release in `core/tests/saves/<version>/`; they must open for ever.
+- Look at pages with `cargo run --release --example look`.

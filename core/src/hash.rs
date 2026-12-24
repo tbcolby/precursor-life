@@ -555,7 +555,8 @@ impl Hash {
         let l = self.level();
         let half = 1i64 << (l - 1);
         let to = Bounds { x0: x, y0: y, x1: x.saturating_add(w), y1: y.saturating_add(h) };
-        self.look(self.root, l, (-half, -half), &to, coarse.max(LEAF), f);
+        // All of it lies around 0, across four squares of any size: split it at least once.
+        self.look(self.root, l, (-half, -half), &to, coarse.min(l - 1).max(LEAF), f);
     }
 
     fn look(&self, i: u16, l: u8, (x, y): (i64, i64), to: &Bounds, coarse: u8, f: &mut impl FnMut(i64, i64, u64)) {

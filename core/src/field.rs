@@ -45,7 +45,7 @@ impl Tile {
 
 fn edges(rows: &[u32; SIDE]) -> u8 {
     let sides = rows.iter().fold(0, |a, r| a | r);
-    (rows[0] != 0) as u8 | (sides as u8 & 1) << 1 | (sides >> 31) as u8 * 4 | (rows[31] != 0) as u8 * 8
+    (rows[0] != 0) as u8 | ((sides & 1) as u8) << 1 | ((sides >> 31) as u8) << 2 | ((rows[31] != 0) as u8) << 3
 }
 
 /// Memory for one tile.
@@ -269,19 +269,27 @@ impl Field {
 
     fn tiles(&self) -> impl Iterator<Item = &Tile> { self.slabs.iter().flat_map(|s| s.iter()).take(self.used).filter(|t| t.here) }
 
-    pub fn pack(&self) -> Pack {
-        let mut out = Vec::new();
+    pub fn pack(&self) -> Pack { self.pack_within(usize::MAX).unwrap_or_default() }
+
+    /// `None` if it takes more than `most` blocks.
+    pub fn pack_within(&self, most: usize) -> Option<Pack> {
+        let count = |t: &Tile| t.cells[self.now].chunks(8).map(|r| r.iter().fold(0, |a, b| a | b).to_le_bytes().iter().filter(|b| **b != 0).count()).sum::<usize>();
+        let n = self.tiles().filter(|t| t.alive[self.now] > 0).map(count).sum();
+        if n > most {
+            return None;
+        }
+        let mut out = Vec::with_capacity(n);
         for t in self.tiles().filter(|t| t.alive[self.now] > 0) {
             for by in 0..4 {
                 for bx in 0..4 {
                     let bits = (0..8).fold(0u64, |a, k| a | ((t.cells[self.now][by * 8 + k] >> (bx * 8) & 255) as u64) << (k * 8));
                     if bits != 0 {
-                        out.push(Block { y: t.y * 4 + by as i32, x: t.x * 4 + bx as i32, bits });
+                        out.push(Block { y: t.y * 4 + by as i32, x: t.x * 4 + bx, bits });
                     }
                 }
             }
         }
-        Pack::from_blocks(out)
+        Some(Pack::from_blocks(out))
     }
 
         /// The box around the most of it, without a few gliders that got away.
