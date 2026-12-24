@@ -216,6 +216,21 @@ fn it_never_needs_more_than_300_kb() {
         play(&mut d, "\u{8}\u{8}", 100);
         part("the microscope");
     }
+    // Other rules, over a board to come back to, near and long; what fades, out as files.
+    open(&mut d, "Random soup");
+    play(&mut d, "9", 300);
+    for n in 0..22 {
+        play(&mut d, &format!("u{}", "\u{2193}".repeat(n.min(1))), 60);
+        play(&mut d, if n % 2 == 0 { "\u{2192}" } else { "\u{2190}" }, 30);
+        play(&mut d, "\r9", 250);
+        play(&mut d, "<<<e\r\u{2190}\r\u{8}", 30);
+        play(&mut d, "g", 2);
+        drop(d.goods());
+        let rule = d.rule.text();
+        play(&mut d, "\u{8}\u{8}\u{8}", 20);
+        part(&format!("rule {rule}"));
+    }
+    open(&mut d, "Random soup");
     let mut dice = Dice(seed(50));
     play(&mut d, "e", 0);
     for _ in 0..400 {

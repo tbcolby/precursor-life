@@ -7,10 +7,11 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 ## What it does
 
 - **It opens with a film**: five cells and one rule, and then the camera pulls back, and back, to 5,242,880 copies and about a billion living cells. None of it is a recording: press Enter and go anywhere in it. After that come a snowflake (today's, the same on every device with its clock set), a random soup, ten classic patterns, and your own drawing. Left and Right choose.
-- **No edges.** A pattern gets as much room as it needs. `W` gives you a board instead, with edges that touch or with walls.
+- **No edges.** A pattern gets as much room as it needs. `W` gives you a board instead.
 - **The library**: 140 machines, found by name or by what they do (`gun`, `ship c/7`, `period 5`, `1970`), each alive below the list, with who found it and when if that is sure. A test runs every one of them and measures what is written about it.
 - **The microscope**: `I` lists what is on the board, by name, with how many, period and speed, and frames each one. What it says is measured there and then. Enter takes one out alone.
 - **Files**: RLE, .cells and .mc (macrocell), in and out, through a small web page in your own network. A damaged file is refused with a sentence that says what is wrong with it. `S` keeps what you see on your own shelf.
+- **Other rules**: `U` shows 21 of them, alive, and lets you make your own: with how many neighbors a cell is born and lives on, and whether it fades before it goes. Worlds can be endless, a board with walls, a ring, or wrapped with or without a twist (`W`).
 - **Leaps.** The engine never works anything out twice, so where there is order it jumps: millions of generations in a second for a glider gun. `L` leaps as far as you say. Where there is chaos it goes step by step, and says so.
 - **Zoom** from one cell to a dot that is millions of cells wide. The camera stays with the pattern by itself until you take over.
 - **Back in time**, one generation or a hundred, all the way to the beginning.
@@ -27,6 +28,7 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | Opening page | ← → | The next thing |
 | | Enter | Watch it closely |
 | | `M` | The library (`/` does the same) |
+| | `U` | Other rules |
 | | `E` | Draw, starting from it |
 | | `R` | Another random one, or from the beginning |
 | Watching | Space, Enter | Stop and go |
@@ -38,7 +40,8 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | arrows | Look around |
 | | `F` | See everything, and stay with it |
 | | `T` | Dots where something once lived |
-| | `W` | No edges, edges that touch, walls. It starts again |
+| | `W` | No edges, edges that touch, walls, a ring, twisted. It starts again |
+| | `U` | Other rules, and make your own |
 | | `R` | From the beginning (soup and snowflakes: a new one) |
 | | `E` | Draw |
 | | `M` | The library (`/` does the same) |
@@ -49,6 +52,14 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | ← → | One after the other |
 | | Enter | Take it out alone. Backspace brings you back |
 | | `Z` `X` `F` | Closer, farther, all of them |
+| Other rules | ↑ ↓ | Choose |
+| | ← → | What it begins with: its own, random cells, your board |
+| | Enter | Run it, or change your own |
+| | `E` | Make your own from it |
+| | `R` | Other random cells |
+| Making one | arrows | Move |
+| | Space, or a digit | On and off; in the last row, how many kinds of cells |
+| | Enter | Run it |
 | Library | letters | Find |
 | | ↑ ↓ ← → | Choose, one or eight at a time |
 | | Enter | Open |
@@ -71,8 +82,9 @@ Fast flashing of a large area can cause seizures, and Life can flash. Every pict
 PDDB dictionary `life`:
 
 - `best`: the two records, as JSON with a `version`. The same as in 0.1.
-- `drawing`: your last drawing in the run length format (RLE) other Life programs read, with its place. Drawings from 0.1 open.
+- `drawing`: your last drawing in the run length format (RLE) other Life programs read, with its place and its rule. Drawings from 0.1 open.
 - `looks`: night or day.
+- `rule`: the rule you made last, such as `B3/S23` or `B2/S/3`.
 - `mine`: the list of your shelf, as JSON with a `version`, and `mine-0`, `mine-1` and so on: what is on it, as RLE or as a macrocell file. Up to 100, each up to 32 KB.
 
 What can't be read is left alone, and the app says so when it can't save because of it.
@@ -81,13 +93,14 @@ What can't be read is left alone, and the app says so when it can't save because
 
 `G` (F1 in the library) opens a web page at an address with a random word in it, for others in the same network. It gives out the pattern as it is now, and takes one file. It is plain HTTP: whoever can listen to your network can read along. It is there only while its page is on the screen, and shuts when a file has come in or you go back. Nothing else in Life uses the network.
 
-Read: RLE, .cells, and .mc for two kinds of cells, up to 32 KB, for the rule B3/S23 only. Comments are not kept, only the name. An .mc file may hold more cells than anybody could list; it still leaps, but it can't be drawn in.
+Read: RLE with up to eight kinds of cells, .cells and .mc with two, up to 32 KB, for rules that count eight neighbors (`B36/S23`, `23/36`, `B2/S/3`). A .cells file from here has a line `!Rule:` if it isn't for Life. Comments are not kept, only the name. An .mc file may hold more cells than anybody could list; it still leaps, but it can't be drawn in.
 
 ## Limitations
 
 - Never run on a real device.
 - Memory ends somewhere: a pattern may cover 400 tiles of 32 by 32 cells, or more if there is enough order in it. When it can't go on, it says so.
 - The microscope looks at up to 2,000 blocks of 8 by 8 cells, and otherwise at what is in view. It frames 600 things. Puffers, rakes and guns with a beat over 130 are "Still changing" to it. It watches each thing alone: what will happen when two of them meet it doesn't say.
+- Worlds in which cells fade have 160 by 200 cells, and are worked out whole, step by step. Rules in which a cell is born without neighbors don't run.
 - "Settled" is judged by the number of cells: it has to repeat for 240 generations at least, with a period of 60 at most. Two gliders far apart that will meet much later can fool it. If they do meet, it takes the word back.
 
 ## Building
@@ -103,7 +116,10 @@ Host tests alone: `cd core && cargo test --release`. Pictures without a device: 
 ```
 core/src/field.rs      the engine for chaos: tiles of 32x32 cells, only where something happens
 core/src/hash.rs       the engine for order: HashLife in a fixed amount of memory
-core/src/universe.rs   both together, and the past
+core/src/grid.rs       the engine for cells that fade
+core/src/rule.rs       births, survivors, kinds of cells
+core/src/worlds.rs     rules worth a look (worlds.txt)
+core/src/universe.rs   all together, and the past
 core/src/watch.rs      notices how a run ends
 core/src/view.rs       the camera, and drawing cells at any size
 core/src/calm.rs       no flashing

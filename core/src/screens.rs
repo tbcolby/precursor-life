@@ -3,7 +3,7 @@
 
 use crate::best::CHALLENGE_CELLS;
 use crate::census::Kind;
-use crate::desk::{Desk, Page, Pick, Shelf, FILM, LIST, ROWS, SKY};
+use crate::desk::{Desk, Page, Pick, Shelf, With, FILM, LIST, ROWS, SKY};
 use crate::library;
 use crate::universe::Gait;
 use crate::patterns::PATTERNS;
@@ -11,8 +11,10 @@ use crate::pack::Bounds;
 use crate::picture::{area, Area, Face, Ink, Picture};
 use crate::pulse;
 use crate::say::{commas, short, span};
+use crate::rule::{Rule, LIFE};
 use crate::starts::Start;
 use crate::view::{self, Style};
+use crate::worlds;
 
 pub const WIDE: i32 = 336; // lint-allow(hardcoded-screen): width of the layout; the shell sizes the picture from the canvas
 const LEFT: i32 = 8;
@@ -54,7 +56,15 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
             kinds(d, p);
             kind(d, p);
         }
-        _ => editor(d, p),
+        Page::Rules => {
+            rules(d, p);
+            world(d, p);
+        }
+        Page::Make => {
+            maker(d, p);
+            made(d, p);
+        }
+        Page::Draw | Page::Keys => editor(d, p),
     }
     if d.night {
         turn(p, SKY);
@@ -156,9 +166,13 @@ fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
             let (from, to) = (d.from, d.goal.unwrap_or(0));
             if to < from { format!("Going back to {} ...", commas(to)) } else { format!("Going on to {} ...", commas(to)) }
         }
-        (_, Some(o)) if d.universe.seen_whole() => o.text(),
+        (_, Some(o)) if d.universe.seen_whole() => if d.rule == LIFE { o.text() } else { o.careful() },
         _ if !d.paused && d.rate().0 > 32 => gait(d.universe.gait()),
         _ if d.universe.is_empty() => "Nobody here. Press E to draw.".into(),
+        _ if d.rule != LIFE => {
+            let s = format!("{}: {}", d.start.name(), called_rule(d.rule));
+            if Picture::width(&s, Face::Bold) > RIGHT - LEFT || d.start.name() == rule_name(d.rule) { called_rule(d.rule) } else { s }
+        }
         _ => {
             let s = format!("{}: {}", d.start.name(), d.start.about());
             // The library has said the rest already.
@@ -372,6 +386,131 @@ fn kind<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
     hints(p, "\u{2191} \u{2193} kind   \u{2190} \u{2192} one after the other   Enter take it out", "Z X closer, farther   F all of them   Backspace back");
 }
 
+/// The name of a rule, or nothing.
+fn rule_name(r: Rule) -> &'static str { worlds::name_of(r).unwrap_or("") }
+
+/// Its name and what it says.
+fn called_rule(r: Rule) -> String {
+    match rule_name(r) {
+        "" => r.text(),
+        n => format!("{n}, {}", r.text()),
+    }
+}
+
+/// The rules, above the sky.
+fn rules<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let top = area(0, 0, WIDE, LIST);
+    p.fill(top, Ink::Light);
+    p.fill(area(0, LIST - 1, WIDE, 1), Ink::Dark);
+    p.fill(area(0, 23, WIDE, 1), Ink::Dark);
+    p.text(LEFT, 7, Face::Bold, Ink::Dark, "Other rules, other worlds");
+    p.right(RIGHT, 8, Face::Small, Ink::Dark, "born / stays / kinds");
+    let n = Desk::<S>::worlds();
+    let from = d.world_at.saturating_sub(ROWS / 2).min(n.saturating_sub(ROWS));
+    let all = worlds::all().map(|w| (w.name, w.rule)).chain([("Your own rule", d.own)]);
+    for (i, (name, rule)) in all.enumerate().skip(from).take(ROWS) {
+        let y = 25 + (i - from) as i32 * 15;
+        p.text(LEFT, y + 1, if i == d.world_at { Face::Bold } else { Face::Small }, Ink::Dark, name);
+        p.right(RIGHT, y + 1, Face::Small, Ink::Dark, &rule.text());
+        if i == d.world_at {
+            p.fill(area(0, y - 1, WIDE, 15), Ink::Flip);
+        }
+    }
+    if d.night {
+        p.fill(top, Ink::Flip);
+    }
+}
+
+/// `with 3 or 6 neighbors`: what a row of digits says.
+fn numbers(mask: u16) -> String {
+    let all: Vec<String> = (0..9).filter(|n| mask >> n & 1 == 1).map(|n| n.to_string()).collect();
+    match all.split_last() {
+        None => "never".into(),
+        Some(_) if all.len() == 9 => "always".into(),
+        Some((one, [])) => format!("with {one}"),
+        Some((last, rest)) => format!("with {} or {last}", rest.join(", ")),
+    }
+}
+
+/// What the chosen rule says, in words.
+fn world<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let own = worlds::get(d.world_at);
+    p.text(LEFT, SKY + 5, Face::Big, Ink::Dark, own.map_or("Your own rule", |w| w.name));
+    let with = match d.with {
+        With::Its if own.is_some() => "its own beginning",
+        With::Yours => "your board",
+        _ => "random cells",
+    };
+    p.right(RIGHT, SKY + 10, Face::Small, Ink::Dark, &format!("\u{2190} {with} \u{2192}"));
+    let about = match &d.say {
+        Some((s, _)) => s.as_str(),
+        None => own.map_or("Nobody may have seen what it does.", |w| w.about),
+    };
+    p.text(LEFT, SKY + 27, Face::Bold, Ink::Dark, about);
+    said(p, SKY + 40, d.rule);
+    let enter = if own.is_some() { "Enter run it   E make your own from it" } else { "Enter change it" };
+    hints(p, &format!("\u{2191} \u{2193} choose   {enter}"), "\u{2190} \u{2192} what it begins with   R others   Backspace back");
+}
+
+/// A rule in two lines of small print.
+fn said(p: &mut Picture, y: i32, r: Rule) {
+    p.text(LEFT, y, Face::Small, Ink::Dark, &format!("Neighbors: born {}, lives on {}.", numbers(r.born), numbers(r.stays)));
+    let then = match r.kinds {
+        _ if r.stays == 0x1ff => "Nobody ever dies.".into(),
+        2 => "Otherwise it is gone at once.".into(),
+        3 => "Otherwise it fades for one generation, and is in the way.".into(),
+        k => format!("Otherwise it fades for {} generations, and is in the way.", k - 2),
+    };
+    p.text(LEFT, y + 12, Face::Small, Ink::Dark, &then);
+}
+
+/// Three rows of digits, above the sky.
+fn maker<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let top = area(0, 0, WIDE, LIST);
+    p.fill(top, Ink::Light);
+    p.fill(area(0, LIST - 1, WIDE, 1), Ink::Dark);
+    p.fill(area(0, 23, WIDE, 1), Ink::Dark);
+    p.text(LEFT, 7, Face::Bold, Ink::Dark, "Make a rule");
+    p.right(RIGHT, 8, Face::Small, Ink::Dark, &d.own.text());
+    let pitch = (LIST - 32) / 3;
+    for (row, what) in ["Born with", "Lives on with", "Kinds of cells"].into_iter().enumerate() {
+        let y = 30 + row as i32 * pitch;
+        p.text(LEFT, y + 5, if row == d.digit.0 { Face::Bold } else { Face::Small }, Ink::Dark, what);
+        let (from, to) = Desk::<S>::digits(row);
+        for n in from..=to {
+            let on = match row {
+                0 => d.own.born >> n & 1 == 1,
+                1 => d.own.stays >> n & 1 == 1,
+                _ => d.own.kinds as usize == n,
+            };
+            let a = area(108 + n as i32 * 24, y, 20, 21);
+            p.frame(a, 1, Ink::Dark);
+            p.middle(a.x0 + 10, y + 5, Face::Bold, Ink::Dark, &n.to_string());
+            if on {
+                p.fill(a.inside(2), Ink::Flip);
+            }
+            if d.digit == (row, n) {
+                p.frame(a.inside(-3), 2, Ink::Dark);
+            }
+        }
+    }
+    if d.night {
+        p.fill(top, Ink::Flip);
+    }
+}
+
+fn made<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    p.text(LEFT, SKY + 5, Face::Big, Ink::Dark, "Your own rule");
+    let s = match (&d.say, worlds::name_of(d.own)) {
+        (Some((s, _)), _) => s.clone(),
+        (_, Some(n)) => format!("This one is known: {n}."),
+        _ => "It is saved whenever you change it.".into(),
+    };
+    p.text(LEFT, SKY + 27, Face::Bold, Ink::Dark, &s);
+    said(p, SKY + 40, d.own);
+    hints(p, "arrows choose   Space on and off, or type a digit", "Enter run it   R others   Backspace back");
+}
+
 /// A name for your shelf.
 fn name<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     p.text(LEFT, SKY + 8, Face::Bold, Ink::Dark, "Keep it on your shelf, as it is now. Its name:");
@@ -428,7 +567,7 @@ fn show<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         if i == d.choice as i32 { p.disc(x, y, 3, Ink::Dark) } else { p.fill(area(x, y, 2, 2), Ink::Dark) }
     }
     let a = if blank { "Enter draw" } else { "Enter watch it closely" };
-    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw"), "M library   N night or day   ? all keys   Backspace leave");
+    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw"), "M library   U other rules   ? all keys   Backspace leave");
     // The film has captions.
     if d.start == Start::Film {
         let text = match FILM.scene(d.shown).2 {
@@ -446,11 +585,13 @@ fn show<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
 fn editor<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     let (x, y) = d.cursor;
     let (alive, n) = (d.universe.get(x as i64, y as i64), d.neighbors(x, y));
-    let fate = match (alive, n) {
-        (true, 2 | 3) => "lives on",
-        (true, _) => "will die",
-        (false, 3) => "will be born",
-        _ => "stays empty",
+    let fate = match (alive, d.rule.next(alive, n)) {
+        _ if d.universe.fades(x as i64, y as i64) => "is fading",
+        (true, true) => "lives on",
+        (true, false) if d.rule.kinds > 2 => "will fade",
+        (true, false) => "will die",
+        (false, true) => "will be born",
+        (false, false) => "stays empty",
     };
     let count = d.universe.population();
     p.text(LEFT, SKY + 8, Face::Big, Ink::Dark, &commas(count));
@@ -461,6 +602,7 @@ fn editor<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     let line = match (&d.say, d.dropped) {
         (Some((s, _)), _) => s.clone(),
         (None, Some(i)) => format!("{}: {}", PATTERNS[i].name, PATTERNS[i].about),
+        (None, None) if d.rule != LIFE => format!("You draw for {}.", called_rule(d.rule)),
         (None, None) if d.best.drawing > 0 => {
             format!("Best with {CHALLENGE_CELLS} cells or fewer: {} generations, {} cells", commas(d.best.drawing as u64), d.best.cells)
         }
@@ -501,7 +643,8 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
         ("N", "night or day"),
     ]),
     ("World", &[
-        ("W", "no edges, edges that touch, walls"),
+        ("U", "other rules, and make your own"),
+        ("W", "edges: none, touching, walls, ring, twisted"),
         ("E", "draw"),
         ("I", "the microscope: what is on the board?"),
         ("M", "the library: look for a machine"),

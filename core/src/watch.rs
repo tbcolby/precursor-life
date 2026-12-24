@@ -48,6 +48,18 @@ impl Outcome {
     }
 }
 
+impl Outcome {
+    /// The same for rules nobody knows as well as Life: only what has been seen.
+    pub fn careful(self) -> String {
+        match self {
+            Outcome::Died { .. } => self.text(),
+            Outcome::Settled { at, period: 1 } => format!("The count has stayed the same since {at}."),
+            Outcome::Settled { at, period } => format!("The count has repeated every {period} since {at}."),
+            Outcome::Grows { at, period, by } => format!("Since {at}: {by} more cells every {period} generations."),
+        }
+    }
+}
+
 pub struct Watch {
     /// The last populations; generation `g` is at `g % PAST`.
     past: [u32; PAST],

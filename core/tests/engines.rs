@@ -1,5 +1,7 @@
 //! Both engines against the plain way of doing it.
 mod common;
+use life_core::rule::LIFE;
+use std::collections::BTreeMap;
 use common::*;
 use life_core::field::{Field, Walls};
 use life_core::hash::{Hash, Stop};
@@ -49,16 +51,18 @@ fn worlds_with_walls_agree() {
     let mut d = Dice(seed(3));
     for round in 0..120 {
         let (w, h) = (3 + d.roll(90) as i32, 3 + d.roll(110) as i32);
-        let wrap = d.roll(2) == 0;
+        let edge = EDGES[d.roll(4) as usize];
+        let rule = if d.roll(2) == 0 { LIFE } else { d.rule(2) };
         let full = 5 + d.roll(50);
-        let mut c: Cells = (0..w * h).filter(|_| d.roll(100) < full).map(|i| (i % w, i / w)).collect();
+        let mut c: BTreeMap<(i32, i32), u8> = (0..w * h).filter(|_| d.roll(100) < full).map(|i| ((i % w, i / w), 1)).collect();
         let mut f = Field::new(200);
-        f.set_walls(Some(Walls { w, h, wrap }));
-        c.iter().for_each(|&(x, y)| f.set(x, y, true).unwrap());
+        f.set_rule(rule);
+        f.set_walls(Some(Walls { w, h, edge }));
+        c.keys().for_each(|&(x, y)| f.set(x, y, true).unwrap());
         for g in 0..40 {
             f.step().unwrap();
-            c = walled(&c, w, h, wrap);
-            assert_eq!(cells(&f.pack()), c, "round {round}: {w} by {h}, wrap {wrap}, generation {g}");
+            c = walled(rule, &c, w, h, edge);
+            assert!(cells(&f.pack()).iter().eq(c.keys()), "round {round}: {w} by {h}, {edge:?}, {}, generation {g}", rule.text());
             assert_eq!(f.population(), c.len() as u64);
         }
     }

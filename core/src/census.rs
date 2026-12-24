@@ -8,6 +8,7 @@
 use crate::known::KNOWN;
 use crate::library::Fact;
 use crate::pack::{Bounds, Pack};
+use crate::rule::{Rule, LIFE};
 use crate::slide::{Slide, AROUND, SIDE};
 
 /// Generations after which something alone should be itself again.
@@ -104,6 +105,7 @@ pub struct Census {
     walls: Option<(i64, i64)>,
     group: Option<Group>,
     slide: Slide,
+    rule: Rule,
     /// There were more things than places.
     pub more: bool,
     pub done: bool,
@@ -273,7 +275,8 @@ pub fn gun(s: &mut Slide, cells: &[(i32, i32)], spent: &mut u32) -> Option<Found
     }
     let mut id = u64::MAX;
     for _ in 0..beat {
-        if let Some(any) = without_gliders(s) {
+        let any = if s.rule == LIFE { without_gliders(s) } else { Shape::of(s.cells()).map(|s| s.any) };
+        if let Some(any) = any {
             id = id.min(any);
         }
         *spent += 2 * s.cost() + s.population() * 30;
@@ -315,6 +318,13 @@ impl Census {
     /// Of all these cells.
     pub fn new(cells: Pack) -> Self { Self::of(cells, None, None) }
 
+    /// Under another rule. The library is for Life: then nothing has a name.
+    pub fn by(mut self, r: Rule) -> Self {
+        self.slide = Slide::by(r);
+        self.rule = r;
+        self
+    }
+
     /// Only what is in a box, of which [`MARGIN`] more on each side is there. Walls: how wide
     /// and high the world is, from 0, 0.
     pub fn of(cells: Pack, only: Option<Bounds>, walls: Option<(i64, i64)>) -> Self {
@@ -331,6 +341,7 @@ impl Census {
             left: Vec::new(),
             group: None,
             slide: Slide::default(),
+            rule: LIFE,
             more: false,
             done: false,
             spent: 0,
@@ -420,7 +431,7 @@ impl Census {
         if let Some(i) = self.kinds.iter().position(|k| k.id == id) {
             return i as u16;
         }
-        let name = KNOWN.iter().find(|k| k.0 == id && fact.is_some()).map(|k| k.1);
+        let name = KNOWN.iter().find(|k| k.0 == id && fact.is_some() && self.rule == LIFE).map(|k| k.1);
         self.kinds.push(Kind { name, fact, cells, count: 0, id });
         self.kinds.len() as u16 - 1
     }
@@ -455,11 +466,11 @@ impl Census {
         let kind = match shape.and_then(|s| self.known.iter().find(|k| k.0 == s.id)) {
             Some(k) => k.1,
             None => {
-                let long = shape.and_then(|s| KNOWN.iter().find(|k| k.0 == s.any));
+                let long = shape.filter(|_| self.rule == LIFE).and_then(|s| KNOWN.iter().find(|k| k.0 == s.any));
                 let long = long.and_then(|k| Some(Found { fact: crate::library::get(k.1 as usize)?.fact, id: k.0, missing: Vec::new() }));
                 let long = long.filter(|f| matches!(f.fact, Fact::Lasts(..)));
                 let found = cells.as_ref().filter(|_| long.is_none()).and_then(|c| alone(&mut self.slide, c, &mut self.spent)).filter(|f| f.missing.is_empty()).or(long);
-                if found.as_ref().is_some_and(|f| !KNOWN.iter().any(|k| k.0 == f.id)) {
+                if found.as_ref().is_some_and(|f| !KNOWN.iter().any(|k| k.0 == f.id && self.rule == LIFE)) {
                     parts = self.split(cells.unwrap_or_default());
                 }
                 if parts.is_empty() {
@@ -508,7 +519,7 @@ impl Census {
             pieces.push(p);
         }
         let mut out: Vec<Cells> = Vec::new();
-        let (mut both, mut rest) = (Slide::default(), Slide::default());
+        let (mut both, mut rest) = (Slide::by(self.rule), Slide::by(self.rule));
         while let Some(mut one) = pieces.pop() {
             while !pieces.is_empty() {
                 let all: Cells = pieces.iter().flatten().chain(&one).copied().collect();
@@ -582,7 +593,7 @@ impl Census {
             let (dx, dy) = ((t.x - o.x) as i32, (t.y - o.y) as i32);
             cells.extend(self.cells_of(g.parts[i]).into_iter().map(|(x, y)| (x + dx, y + dy)));
         }
-        let mut slide = std::mem::take(&mut self.slide);
+        let mut slide = std::mem::replace(&mut self.slide, Slide::by(self.rule));
         let mut found = alone(&mut slide, &cells, &mut self.spent);
         if let Some(f) = found.take_if(|f| !f.missing.is_empty()) {
             // Is what was missing there, as things of its own?
@@ -618,7 +629,7 @@ impl Census {
         }
         // All that is around, with it and without it.
         let Some(by) = lay(&mut slide, &cells) else { return self.slide = slide };
-        let (mut rest, mut both) = (Slide::default(), Slide::default());
+        let (mut rest, mut both) = (Slide::by(self.rule), Slide::by(self.rule));
         let (x0, y0) = (o.x - by.0 as i64, o.y - by.1 as i64);
         for b in self.cells.blocks() {
             let (bx, by) = (b.x as i64 * 8 - x0, b.y as i64 * 8 - y0);

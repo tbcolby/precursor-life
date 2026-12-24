@@ -10,6 +10,8 @@ use crate::library;
 use crate::pack::Pack;
 use crate::patterns::{Pattern, PATTERNS};
 use crate::rle::{Board, BOARD};
+use crate::rule::{Rule, LIFE};
+use crate::worlds;
 
 /// Random soup: how many cells of a hundred are alive.
 const SOUP: u32 = 25;
@@ -30,6 +32,10 @@ pub enum Start {
     Famous(usize),
     /// From a file, or from your own shelf.
     Mine(Rc<str>, What),
+    /// Another rule with its own beginning, see [`worlds`].
+    World(usize),
+    /// Random cells under a rule you made.
+    Own(Rule),
 }
 
 impl Start {
@@ -42,6 +48,8 @@ impl Start {
             Start::Drawing(..) => "Your drawing",
             Start::Famous(i) => library::get(*i).map_or("", |m| m.name),
             Start::Mine(name, _) => name,
+            Start::World(i) => worlds::get(*i).map_or("", |w| w.name),
+            Start::Own(_) => "Your own rule",
         }
     }
 
@@ -54,12 +62,17 @@ impl Start {
             Start::Drawing(..) => "made by hand",
             Start::Famous(i) => library::get(*i).map_or("", |m| m.about.trim_end_matches('.')),
             Start::Mine(..) => "from your own shelf",
+            Start::World(i) => worlds::get(*i).map_or("", |w| w.about.trim_end_matches('.')),
+            Start::Own(_) => "nobody may have seen this before",
         }
     }
 
     pub fn board(&self) -> Board {
         match self {
             Start::Drawing(_, b) | Start::Mine(_, What::Cells(_, b)) => *b,
+            Start::Mine(_, What::Tree(t)) => Board { rule: crate::files::rule_of(t), ..BOARD },
+            Start::World(i) => worlds::board(worlds::get(*i).map_or(LIFE, |w| w.rule)),
+            Start::Own(r) => worlds::board(*r),
             _ => BOARD,
         }
     }
@@ -80,6 +93,8 @@ impl Start {
                 Pack::from_cells(all.map(|i| (i % BOARD.w, i / BOARD.w)).collect::<Vec<_>>())
             }
             Start::Snowflake => Pack::from_cells(snowflake(seed, mid)),
+            Start::World(i) => worlds::get(*i).map(|w| w.cells(seed)).unwrap_or_default(),
+            Start::Own(_) => worlds::soup(20, seed),
         }
     }
 }

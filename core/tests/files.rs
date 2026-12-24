@@ -7,6 +7,7 @@ use life_core::files::{self, Kind, What, LONGEST};
 use life_core::hash::Hash;
 use life_core::pack::Pack;
 use life_core::rle::BOARD;
+use life_core::rule::LIFE;
 use life_core::universe::NODES;
 
 const GLIDER: &str = "#N Glider\nx = 3, y = 3, rule = B3/S23\nbob$2bo$3o!\n";
@@ -20,7 +21,7 @@ fn soup(d: &mut Dice, side: u32) -> Pack {
 
 fn write(kind: Kind, p: &Pack) -> String {
     let h = Hash::from_pack(p, NODES).unwrap();
-    let made = files::sheet(200_000, |out| if kind == Kind::Macrocell { files::write_tree("A name", 5, &h, out) } else { files::write_cells(kind, "A name", 5, p, out) }).unwrap();
+    let made = files::sheet(200_000, |out| if kind == Kind::Macrocell { files::write_tree("A name", 5, &h, out) } else { files::write_cells(kind, "A name", 5, p, LIFE, out) }).unwrap();
     // Exactly as much room as it needs, and not a letter less.
     assert_eq!(files::sheet(made.len(), |out| out.write_str(&made)), Some(made.clone()));
     assert_eq!(files::sheet(made.len() - 1, |out| out.write_str(&made)), None);
@@ -101,9 +102,13 @@ fn a_refusal_says_why() {
         (" \n\n", "nothing in this file"),
         ("Dear sir or madam", "doesn't look like a pattern"),
         ("<!doctype html><html>", "doesn't look like a pattern"),
-        ("x = 3, y = 3, rule = B36/S23\nbob$2bo$3o!", "another rule, B36/S23"),
-        ("x = 3, y = 3, rule = WireWorld\nA.B!", "another rule, WireWorld"),
-        ("x = 3, y = 3\n.A$2.B$3A!", "more than two kinds"),
+        ("x = 3, y = 3, rule = B036/S23\nbob$2bo$3o!", "light up at once"),
+        ("x = 3, y = 3, rule = B2/S/3\nA.B$C!", "more kinds than its rule, B2/S/3"),
+        ("x = 300, y = 3, rule = B2/S/3\n290.A!", "160 by 200"),
+        ("x = 3, y = 3, rule = B2/S/12\nA!", "12 kinds"),
+        ("!Name: A\n!Rule: B2/S/3\nO.O\n", "only two kinds"),
+        ("x = 3, y = 3, rule = WireWorld\nA.B!", "doesn't run here: WIREWORLD"),
+        ("x = 3, y = 3\n.A$2.B$3A!", "more kinds than its rule"),
         ("x = 3, y = 3\nbob$2bo$3o", "end of this file is missing"),
         ("x = 3, y = 3\nbob$2b?$3o!", "doesn't belong there: ?"),
         ("x = 3, y = 2\nbob$2bo$3o!", "It says it is 3 by 2"),
@@ -113,7 +118,7 @@ fn a_refusal_says_why() {
         ("!Name: A\n.O.\n.X.\n", "This one has: X"),
         ("!Name: A\n...\n", "no live cell"),
         ("[M2]\n", "no squares"),
-        ("[M2]\n#R B36/S23\n**$\n", "another rule"),
+        ("[M2]\n#R B2/S/3\n**$\n", "more than two kinds"),
         ("[M2]\n**$\n4 1 0 0 7\n", "Square 2 is made of others"),
         ("[M2]\n**$\n9 1 0 0 0\n", "Square 2 is made of others"),
         ("[M2]\n**$\n4 1 0 0\n", "Square 2 can't be read"),

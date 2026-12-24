@@ -1,5 +1,18 @@
 # Changes
 
+## 0.6.0: Rules of your own
+
+- **Other rules, other worlds.** Press `U`: 21 rules, each alive below the list as you go through it. A shape that copies itself, spirals, mazes, diamonds, a sky that boils over. Enter runs one, and everything works as before: time back and forward, leaps, zoom, drawing, your shelf.
+- **Make your own.** Choose with how many neighbors a cell is born and with how many it lives on, and see at once what comes of it. `E` begins with the rule you are looking at. Yours is remembered.
+- **More than two kinds of cells.** Under some rules a cell doesn't go at once but fades, for up to six generations, and is in the way while it does. It is drawn smaller the longer ago it died, and as a thin line where cells are small. Such worlds have 160 by 200 cells and always an edge.
+- ← → choose what a rule begins with: what shows it best, random cells, or your own board. Backspace brings your board back, at the generation it was.
+- **Worlds that wrap or end**: `W` now has two more, a ring (left and right touch, above and below there is nothing) and a twisted one, where what leaves at the top comes back below, mirrored.
+- Files, drawings and your shelf carry their rule: RLE with up to eight kinds of cells, .cells and .mc with two. Files for other rules open now. A rule under which the whole empty sky would light up is refused, with a sentence that says so.
+- The library, its names and the records are for Life only. The microscope looks at other worlds too, as long as nothing fades there, but knows no names.
+- Everything from 0.1 to 0.5 opens.
+- Speed, in an emulator of the device at one instruction a cycle (the real one will be slower): worlds with fading cells go about 300 generations a second. Four to seven new pictures a second in the crowded ones, and two at the highest speed. Life itself is a few percent slower step by step than in 0.5 (the acorn 820 generations a second), and leaps as before.
+- Memory: under 300 KB, as before.
+
 ## 0.5.0: The microscope
 
 - **What is this?** Press `I`. Everything on the board is taken out and watched alone, and you get a list: how many of each, its name, its period or its speed. It knows a thing whichever way round it lies and whatever moment it is in, and parts that need each other, such as the four of a glider gun, count as one.

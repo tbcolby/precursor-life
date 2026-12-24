@@ -9,28 +9,35 @@ use crate::away::Goods;
 use crate::best::Best;
 use crate::census::{Census, MARGIN};
 use crate::files::{self, Kind, What};
+use crate::grid::{HIGH, WIDE};
 use crate::library::{self, Fact};
 use crate::pack::{Bounds, Pack};
 use crate::patterns::PATTERNS;
 use crate::pulse::Pulse;
 use crate::rle::{self, Board};
+use crate::rule::{Rule, LIFE};
 use crate::starts::{self, Start};
-use crate::field::Walls;
+use crate::field::{Edge, Walls};
 use crate::say;
 use crate::universe::{Gait, Universe, Went};
 use crate::view::{Trail, View as Eye, NEAR};
+use crate::worlds;
 
 /// PDDB dictionary and keys.
 pub const DICT: &str = "life";
 const BEST: &str = "best";
 const DRAWING: &str = "drawing";
 const LOOKS: &str = "looks";
+/// The rule you made, as text.
+const RULE: &str = "rule";
 /// The list of your own shelf. Each thing on it is under its own key.
 const MINE: &str = "mine";
 const TOO_BIG: &str = "That is too big for the memory here.";
 
 /// The sky's height in dots; what is below it is the panel.
 pub const SKY: i32 = 412;
+/// What W goes through, after no edges at all.
+const EDGES: [Edge; 4] = [Edge::Torus, Edge::Dead, Edge::Ring, Edge::Twisted];
 /// Generations and milliseconds of a picture. Digits 1 to 9 choose.
 const SPEEDS: [(u64, usize); 9] = [(1, 1000), (1, 500), (1, 200), (1, 100), (2, 100), (4, 100), (8, 100), (16, 100), (32, 100)];
 const USUAL: usize = 3;
@@ -142,6 +149,20 @@ pub enum Page {
     Door,
     /// What is on the board?
     Scope,
+    /// Other rules, each of them alive.
+    Rules,
+    /// Make one.
+    Make,
+}
+
+/// What a rule on that page begins with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum With {
+    /// What shows best what it does.
+    Its,
+    Soup,
+    /// What was on the board before.
+    Yours,
 }
 
 /// Where to go back to from something that was taken out alone.
@@ -151,6 +172,7 @@ struct Lent {
     world: u8,
     age: u64,
     home: Page,
+    rule: Rule,
 }
 
 /// What the camera keeps in view by itself.
@@ -272,6 +294,17 @@ pub struct Desk<S: Shelf> {
     pub census: Option<Census>,
     pub kind: usize,
     pub one: Option<usize>,
+    /// The rule everything goes by, and the one you made last.
+    pub rule: Rule,
+    pub own: Rule,
+    keep_rule: bool,
+    /// Which rule is chosen, and what it begins with. The one after all others is your own.
+    pub world_at: usize,
+    pub with: With,
+    /// While making one: the row, and the place in it.
+    pub digit: (usize, usize),
+    /// What was on the board before the page of rules.
+    before: Option<Lent>,
     /// Where the camera was before.
     eye_before: (Eye, Follow),
     lent: Option<Lent>,
@@ -362,9 +395,24 @@ impl<S: Shelf> Desk<S> {
             census: None,
             kind: 0,
             one: None,
+            rule: LIFE,
+            own: Rule::read("B23/S/4").unwrap_or(LIFE),
+            keep_rule: true,
+            world_at: 0,
+            with: With::Its,
+            digit: (0, 3),
+            before: None,
             eye_before: (Eye::default(), Follow::Body),
             lent: None,
         };
+        match d.shelf.read(RULE) {
+            Ok(None) => {}
+            Ok(Some(b)) => match std::str::from_utf8(&b).ok().filter(|t| !t.is_empty()).and_then(|t| Rule::read(t).ok()) {
+                Some(r) => d.own = r,
+                None => d.keep_rule = false,
+            },
+            Err(Refused) => d.keep_rule = false,
+        }
         d.preview(0);
         d
     }
@@ -393,7 +441,7 @@ impl<S: Shelf> Desk<S> {
     /// Is [`tick`](Self::tick) needed?
     pub fn playing(&self) -> bool {
         match self.page {
-            Page::Show | Page::Library => self.quiet < REST,
+            Page::Show | Page::Library | Page::Rules | Page::Make => self.quiet < REST,
             Page::Run => self.goal.is_some() || (!self.paused && !self.stuck) || self.say.is_some(),
             Page::Draw => self.say.is_some(),
             Page::Keys | Page::Leap | Page::Name => false,
@@ -430,7 +478,7 @@ impl<S: Shelf> Desk<S> {
                 self.quiet += 1;
                 self.film();
             }
-            Page::Library => {
+            Page::Library | Page::Rules | Page::Make => {
                 self.quiet += 1;
                 self.live();
             }
@@ -491,7 +539,7 @@ impl<S: Shelf> Desk<S> {
         };
         if let Some(b) = b {
             // Under the library's list there is less sky.
-            let list = if self.page == Page::Library { LIST } else { 0 };
+            let list = if self.listed() { LIST } else { 0 };
             self.eye.y += self.eye.down(list / 2);
             self.eye.follow(&b, crate::screens::WIDE, SKY - list, NEAR - 1);
             self.eye.y -= self.eye.down(list / 2);
@@ -502,7 +550,7 @@ impl<S: Shelf> Desk<S> {
     fn ended(&mut self) {
         let Some(o) = self.universe.outcome() else { return };
         let new = match self.start {
-            _ if self.page != Page::Run => false,
+            _ if self.page != Page::Run || self.rule != LIFE => false,
             Start::Snowflake | Start::Soup => self.best.random_ended(o),
             Start::Drawing(..) => self.best.drawing_ended(self.began_with, o),
             _ => false,
@@ -553,36 +601,44 @@ impl<S: Shelf> Desk<S> {
             _ => self.new_seed(),
         };
         self.world = 0;
+        self.rule = self.start.board().rule;
         self.again();
     }
 
     fn walls(&self) -> Option<Walls> {
-        let b = self.start.board();
-        (self.world > 0).then_some(Walls { w: b.w, h: b.h, wrap: self.world == 1 })
+        let b = if self.rule.kinds > 2 { worlds::board(self.rule) } else { self.start.board() };
+        let edge = *EDGES.get((self.world as usize).checked_sub(1)?)?;
+        Some(Walls { w: b.w, h: b.h, edge })
     }
 
     /// Start from generation 0 with the same cells.
     fn again(&mut self) {
         (self.leap, self.trailing) = (None, false);
         self.measure_again();
+        self.universe.set_rule(self.rule);
+        // Those that fade have a world with edges.
+        self.world = self.world.max((self.rule.kinds > 2) as u8);
         if self.start == Start::Film && self.world == 0 {
             return self.again_giant();
         }
         if let Start::Mine(_, What::Tree(text)) = &self.start {
-            return self.again_tree(text.clone());
+            if self.rule.kinds == 2 {
+                return self.again_tree(text.clone());
+            }
+            self.say("This one is too big for a world with edges.");
         }
-        let cells = self.start.cells(self.seed);
+        let cells = self.centered(self.start.cells(self.seed));
         let walls = self.walls();
         let mut eye = Eye::default();
         if let Some(w) = walls {
-            eye.show(&crate::pack::Bounds { x0: 0, y0: 0, x1: w.w as i64 - 1, y1: w.h as i64 - 1 }, crate::screens::WIDE, SKY, NEAR);
+            eye.show_all(&Bounds { x0: 0, y0: 0, x1: w.w as i64 - 1, y1: w.h as i64 - 1 }, crate::screens::WIDE, SKY, NEAR);
         } else if let Some(b) = cells.bounds() {
             eye.show(&b, crate::screens::WIDE, SKY, NEAR - 1);
         } else {
             (eye.x, eye.y) = (rle::BOARD.w as i64 / 2, rle::BOARD.h as i64 / 2);
         }
         self.eye = eye;
-        self.follow = if walls.is_none() { Follow::Body } else { Follow::Nothing };
+        self.follow = self.usual_follow(walls.is_none());
         if !self.universe.begin(cells, walls) {
             self.say(TOO_BIG);
         }
@@ -594,10 +650,28 @@ impl<S: Shelf> Desk<S> {
 
     /// In the library the middle is lower: a list is above.
     fn below_the_list(&mut self) {
-        if let (Page::Library, Some(b)) = (self.page, self.universe.bounds()) {
+        if !self.listed() {
+            return;
+        }
+        if let Some(w) = self.universe.walls() {
+            (self.eye.x, self.eye.y, self.eye.zoom) = (w.w as i64 / 2, w.h as i64 / 2, 1);
+            self.eye.y -= self.eye.down(LIST / 2);
+        } else if let Some(b) = self.universe.bounds() {
             self.eye.show(&b, crate::screens::WIDE, SKY - LIST, NEAR - 1);
             self.eye.y -= self.eye.down(LIST / 2);
         }
+    }
+
+    /// Is there a list over the upper part of the sky?
+    fn listed(&self) -> bool { matches!(self.page, Page::Library | Page::Rules | Page::Make) }
+
+    /// Cells made for one size of board, in the middle of the one there is.
+    fn centered(&self, p: Pack) -> Pack {
+        let b = self.start.board();
+        if self.rule.kinds == 2 || b.rule.kinds > 2 || (b.w, b.h) == (WIDE, HIGH) {
+            return p;
+        }
+        p.moved((WIDE - b.w) / 2, (HIGH - b.h) / 2)
     }
 
     fn begun(&mut self) {
@@ -606,6 +680,15 @@ impl<S: Shelf> Desk<S> {
         self.pulse = Pulse::default();
         self.pulse.push(self.began_with);
         (self.record, self.stuck, self.goal) = (false, false, None);
+    }
+
+    /// Under other rules it is mostly the whole that is worth seeing.
+    fn usual_follow(&self, endless: bool) -> Follow {
+        match () {
+            _ if !endless => Follow::Nothing,
+            _ if self.rule == LIFE => Follow::Body,
+            _ => Follow::Everything,
+        }
     }
 
     /// Something that only the quadtree can hold.
@@ -618,7 +701,7 @@ impl<S: Shelf> Desk<S> {
         if let Some(b) = self.universe.bounds() {
             self.eye.show(&b, crate::screens::WIDE, SKY, NEAR - 1);
         }
-        self.follow = Follow::Body;
+        self.follow = self.usual_follow(true);
         self.begun();
         self.below_the_list();
     }
@@ -642,7 +725,8 @@ impl<S: Shelf> Desk<S> {
                 "Diehard" | "R-pentomino" => ramp(8, 15, 40, 0),
                 _ => (n % 2 == 0) as u64,
             },
-            Start::Drawing(..) | Start::Mine(..) => (n >= 10) as u64,
+            Start::Drawing(..) | Start::Mine(..) | Start::Own(_) => (n >= 10) as u64,
+            Start::World(_) => ramp(8, 0, 60, 1),
             Start::Famous(i) => match library::get(*i).map(|m| m.fact) {
                 None | Some(Fact::Still) => 0,
                 Some(Fact::Again(p)) if p < 10 => (n % 2 == 0) as u64,
@@ -697,6 +781,137 @@ impl<S: Shelf> Desk<S> {
         self.stuck = false;
     }
 
+    // ---- other rules -----------------------------------------------------------------
+
+    /// Rules on that page: one more than there are is your own.
+    pub fn worlds() -> usize { worlds::all().count() + 1 }
+
+    fn lend(&self) -> Lent {
+        Lent { start: self.start.clone(), seed: self.seed, world: self.world, age: self.universe.age(), home: self.home, rule: self.rule }
+    }
+
+    fn open_rules(&mut self) {
+        self.before = (self.page == Page::Run && !self.start_is_blank()).then(|| self.lend());
+        if self.before.is_none() && self.with == With::Yours {
+            self.with = With::Its;
+        }
+        (self.lent, self.goal, self.leap) = (None, None, None);
+        self.show_rule(Page::Rules);
+    }
+
+    /// The chosen rule, alive.
+    fn show_rule(&mut self, page: Page) {
+        (self.page, self.quiet, self.shown, self.say) = (page, 0, 0, None);
+        let world = worlds::get(self.world_at);
+        self.seed = self.new_seed();
+        self.rule = world.map_or(self.own, |w| w.rule);
+        self.world = world.is_none_or(|w| w.edge) as u8;
+        self.start = match (self.with, &self.before) {
+            (With::Yours, Some(b)) => {
+                self.world = if self.rule.kinds > 2 { 1 } else { b.world };
+                b.start.clone()
+            }
+            (With::Its, _) if world.is_some() => Start::World(self.world_at),
+            _ => Start::Own(self.rule),
+        };
+        self.again();
+        self.trailing = false;
+    }
+
+    fn rules_key(&mut self, key: Key) {
+        let n = Self::worlds();
+        match key {
+            Key::Up => self.world_at = (self.world_at + n - 1) % n,
+            Key::Down => self.world_at = (self.world_at + 1) % n,
+            Key::Left | Key::Right => {
+                let all: &[With] = if self.before.is_some() { &[With::Its, With::Soup, With::Yours] } else { &[With::Its, With::Soup] };
+                let at = all.iter().position(|w| *w == self.with).unwrap_or(0);
+                self.with = all[(at + if key == Key::Left { all.len() - 1 } else { 1 }) % all.len()];
+            }
+            Key::Char('r' | 'R') => {}
+            Key::Enter if self.world_at + 1 == n => return self.show_rule(Page::Make),
+            Key::Enter => return self.run_rule(),
+            Key::Char('e' | 'E') => {
+                // Make your own from this one.
+                (self.own, self.world_at) = (self.rule, n - 1);
+                return self.own_changed();
+            }
+            Key::Char('n' | 'N') => return self.turn_night(),
+            Key::Char('?') => return self.open_keys(),
+            k if k.is_back() => {
+                if let Some(b) = self.before.take() {
+                    self.page = Page::Run;
+                    return self.bring_back(b);
+                }
+                self.page = Page::Show;
+                return self.preview(self.choice);
+            }
+            _ => return,
+        }
+        self.show_rule(Page::Rules);
+    }
+
+    fn run_rule(&mut self) {
+        (self.page, self.home, self.paused, self.speed) = (Page::Run, Page::Rules, false, USUAL);
+        self.again();
+    }
+
+    /// The first number of neighbors that can be chosen in a row, and the last.
+    pub fn digits(row: usize) -> (usize, usize) { [(1, 8), (0, 8), (2, 8)][row.min(2)] }
+
+    fn make_key(&mut self, key: Key) {
+        let (row, at) = self.digit;
+        let (from, to) = Self::digits(row);
+        match key {
+            Key::Up | Key::Down => {
+                let row = (row + if key == Key::Up { 2 } else { 1 }) % 3;
+                let (from, to) = Self::digits(row);
+                self.digit = (row, if row == 2 { self.own.kinds as usize } else { at.clamp(from, to) });
+                self.quiet = 0;
+                return;
+            }
+            Key::Left | Key::Right => {
+                let at = if key == Key::Left { at.max(from + 1) - 1 } else { (at + 1).min(to) };
+                (self.digit.1, self.quiet) = (at, 0);
+                if row < 2 || at as u8 == self.own.kinds {
+                    return;
+                }
+                self.own.kinds = at as u8;
+            }
+            Key::Char(' ') if row < 2 => self.turn_digit(row, at),
+            Key::Char(d @ '0'..='8') => {
+                let d = d as usize - '0' as usize;
+                if !(from..=to).contains(&d) {
+                    return self.say(if row == 0 { "With none, all the empty sky would light up." } else { "From 2 to 8 kinds." });
+                }
+                self.digit.1 = d;
+                if row == 2 { self.own.kinds = d as u8 } else { self.turn_digit(row, d) }
+            }
+            Key::Char('r' | 'R') => return self.show_rule(Page::Make),
+            Key::Enter => return self.run_rule(),
+            Key::Char('n' | 'N') => return self.turn_night(),
+            Key::Char('?') => return self.open_keys(),
+            k if k.is_back() => return self.show_rule(Page::Rules),
+            _ => return,
+        }
+        self.own_changed();
+    }
+
+    /// Keep your own rule, and show what it does.
+    fn own_changed(&mut self) {
+        self.show_rule(Page::Make);
+        if !self.keep_rule {
+            self.say("Not saved: the rule that is kept can't be read.");
+        } else if self.shelf.write(RULE, self.own.text().as_bytes()).is_err() {
+            self.say("Your rule couldn't be saved.");
+        }
+    }
+
+    fn turn_digit(&mut self, row: usize, d: usize) {
+        let bits = if row == 0 { &mut self.own.born } else { &mut self.own.stays };
+        *bits ^= 1 << d;
+    }
+
     // ---- the library --------------------------------------------------------------
 
     fn open_library(&mut self) {
@@ -725,10 +940,11 @@ impl<S: Shelf> Desk<S> {
         match start {
             Some(s) => {
                 self.start = s;
+                self.rule = self.start.board().rule;
                 self.again();
             }
             None => {
-                self.start = Start::Drawing(Pack::default(), rle::BOARD);
+                (self.start, self.rule) = (Start::Drawing(Pack::default(), rle::BOARD), LIFE);
                 self.again();
                 self.say("This one can't be read. It is left as it is.");
             }
@@ -790,6 +1006,10 @@ impl<S: Shelf> Desk<S> {
     // ---- the microscope --------------------------------------------------------------
 
     fn open_scope(&mut self) {
+        if self.rule.kinds > 2 {
+            (self.goal, self.leap) = (None, None);
+            return self.say("The microscope is for worlds in which nothing fades.");
+        }
         (self.goal, self.paused, self.leap) = (None, true, None);
         let walls = self.walls().map(|w| (w.w as i64, w.h as i64));
         let all = if self.universe.small() { self.universe.pack() } else { None };
@@ -804,7 +1024,7 @@ impl<S: Shelf> Desk<S> {
         if census.is_none() {
             return self.say("Too much at once. Go closer with Z, and try again.");
         }
-        (self.census, self.kind, self.one, self.page) = (census, 0, None, Page::Scope);
+        (self.census, self.kind, self.one, self.page) = (census.map(|c| c.by(self.rule)), 0, None, Page::Scope);
         self.eye_before = (self.eye, self.follow);
     }
 
@@ -887,9 +1107,9 @@ impl<S: Shelf> Desk<S> {
         self.census = None;
         // From something taken out, the way back leads to where all began.
         if self.lent.is_none() {
-            self.lent = Some(Lent { start: self.start.clone(), seed: self.seed, world: self.world, age: self.universe.age(), home: self.home });
+            self.lent = Some(self.lend());
         }
-        (self.start, self.world) = (Start::Mine(name.into(), What::Cells(p, rle::BOARD)), 0);
+        (self.start, self.world) = (Start::Mine(name.into(), What::Cells(p, Board { rule: self.rule, ..rle::BOARD })), 0);
         (self.page, self.paused, self.speed) = (Page::Run, false, USUAL);
         self.again();
         self.say("Alone. Backspace goes back to where it was.");
@@ -897,8 +1117,13 @@ impl<S: Shelf> Desk<S> {
 
     /// Back from something taken out: the same board, at the same generation.
     fn give_back(&mut self) {
-        let Some(l) = self.lent.take() else { return };
-        (self.start, self.seed, self.world, self.home) = (l.start, l.seed, l.world, l.home);
+        if let Some(l) = self.lent.take() {
+            self.bring_back(l);
+        }
+    }
+
+    fn bring_back(&mut self, l: Lent) {
+        (self.start, self.seed, self.world, self.home, self.rule) = (l.start, l.seed, l.world, l.home, l.rule);
         self.again();
         self.go_to(l.age);
     }
@@ -967,7 +1192,7 @@ impl<S: Shelf> Desk<S> {
             Key::Enter => {
                 self.page = Page::Run;
                 let name = std::mem::take(&mut self.name);
-                let said = match self.universe.pack().map(|p| rle::drawing(&p, self.start.board())) {
+                let said = match self.universe.pack().map(|p| rle::drawing(&p, self.board())) {
                     Some(t) if t.len() <= files::LONGEST => self.put(&name, false, &t),
                     _ => match self.sheet(Kind::Macrocell, &name, files::LONGEST) {
                         Some(t) => self.put(&name, true, &t),
@@ -996,7 +1221,7 @@ impl<S: Shelf> Desk<S> {
             return self.universe.with_tree(|h| files::sheet(room, |out| files::write_tree(name, age, h, out)))?;
         }
         let p = self.universe.pack()?;
-        files::sheet(room, |out| files::write_cells(kind, name, age, &p, out))
+        files::sheet(room, |out| files::write_cells(kind, name, age, &p, self.rule, out))
     }
 
     /// Open a pattern file, whatever kind it is, and keep it on your shelf. Err: what
@@ -1013,9 +1238,10 @@ impl<S: Shelf> Desk<S> {
         self.lent = None;
         let before = std::mem::replace(&mut self.start, Start::Mine(name.as_str().into(), found.what));
         (self.world, self.say) = (0, None);
+        let rule = std::mem::replace(&mut self.rule, self.start.board().rule);
         self.again();
         if self.universe.is_empty() {
-            self.start = before;
+            (self.start, self.rule) = (before, rule);
             self.again();
             return Err(TOO_BIG.into());
         }
@@ -1099,6 +1325,7 @@ impl<S: Shelf> Desk<S> {
             }
             Key::Char('n' | 'N') => self.turn_night(),
             Key::Char('m' | 'M' | '/') => self.open_library(),
+            Key::Char('u' | 'U') => self.open_rules(),
             Key::Char('i' | 'I') if !self.start_is_blank() => {
                 self.home = Page::Show;
                 (self.page, self.goal, self.speed) = (Page::Run, None, USUAL);
@@ -1139,6 +1366,8 @@ impl<S: Shelf> Desk<S> {
                 }
             }
             Page::Scope => self.scope_key(key),
+            Page::Rules => self.rules_key(key),
+            Page::Make => self.make_key(key),
             Page::Keys => self.page = self.behind,
         }
         Action::Stay
@@ -1226,13 +1455,15 @@ impl<S: Shelf> Desk<S> {
                 self.paused = false;
             }
             Key::Char('w' | 'W') => {
-                self.world = (self.world + 1) % 3;
+                self.world = (self.world + 1) % 5;
                 self.again();
                 self.say(match self.world {
                     0 if matches!(self.start, Start::Mine(_, What::Tree(_))) => "This one has no edges. Started again.",
                     0 => "No edges. Started again.",
                     1 => "The edges touch now. Started again.",
-                    _ => "Walls now, dead outside. Started again.",
+                    2 => "Walls now, dead outside. Started again.",
+                    3 => "A ring: left and right touch. Started again.",
+                    _ => "Twisted: over the top and back mirrored.",
                 });
             }
             Key::Char('l' | 'L') => {
@@ -1247,6 +1478,7 @@ impl<S: Shelf> Desk<S> {
             }
             Key::Char('g' | 'G') => self.open_door(),
             Key::Char('i' | 'I') => self.open_scope(),
+            Key::Char('u' | 'U') => self.open_rules(),
             Key::Char('e' | 'E' | 'd' | 'D') => self.open_editor(),
             Key::Char('?') => self.open_keys(),
             k if k.is_back() && self.lent.is_some() => self.give_back(),
@@ -1256,6 +1488,9 @@ impl<S: Shelf> Desk<S> {
                 }
                 if self.home == Page::Library {
                     return self.search();
+                }
+                if self.home == Page::Rules {
+                    return self.show_rule(Page::Rules);
                 }
                 self.page = Page::Show;
                 self.quiet = 0;
@@ -1354,7 +1589,7 @@ impl<S: Shelf> Desk<S> {
             let (eye, world) = (self.eye, self.world);
             self.again();
             (self.eye, self.world) = (eye, world);
-            self.follow = if self.world == 0 { Follow::Body } else { Follow::Nothing };
+            self.follow = self.usual_follow(self.world == 0);
         }
         self.page = Page::Run;
         self.undo = Vec::new();
@@ -1363,7 +1598,7 @@ impl<S: Shelf> Desk<S> {
     fn keep_drawing(&mut self) {
         (self.edited, self.lent) = (false, None);
         let cells = self.universe.pack().unwrap_or_default();
-        let board = self.start.board();
+        let board = self.board();
         let text = rle::drawing(&cells, board);
         self.drawing = Some((cells.clone(), board));
         self.start = Start::Drawing(cells, board);
@@ -1373,6 +1608,9 @@ impl<S: Shelf> Desk<S> {
             self.say("Your drawing couldn't be saved.");
         }
     }
+
+    /// The board and the rule there is now.
+    fn board(&self) -> Board { if self.rule.kinds > 2 { worlds::board(self.rule) } else { Board { rule: self.rule, ..self.start.board() } } }
 
     /// Another app comes to the front: don't lose what is being drawn.
     pub fn on_background(&mut self) {

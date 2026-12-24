@@ -1,0 +1,21 @@
+Life|B3/S23|none|25|Conway's. All others here are changes to it.
+HighLife|B36/S23|none|$2b3o$bo2bo$o3bo$o2bo$3o!|One more birth, with six: this shape copies itself.
+Brian's Brain|B2/S/3|torus|12|Cells tire after firing. Almost everything flies.
+Spirals|B234/S2/5|torus|14|Waves that turn into spirals.
+Day & Night|B3678/S34678|torus|50|Light and dark follow the same rule here.
+Seeds|B2/S|torus|98$78b2o$80bo!|Nobody lives twice. Three cells fill it all.
+34 Life|B34/S34|torus|10|Quiet at first. Then it boils over.
+Star Wars|B2/S345/4|torus|14|Ships run along wires that they lay themselves.
+Maze|B3/S12345|torus|3|A few cells grow into a maze.
+Diamoeba|B35678/S5678|torus|48|Diamonds that grow, or shrink away.
+Replicator|B1357/S1357|none|2o$o$3o$o$o!|Copies everything you draw, again and again.
+Anneal|B4678/S35678|torus|50|Two colors that smooth out their borders.
+BelZhab|B23/S23/8|torus|10|Like a chemical that pulses in a dish.
+Coral|B3/S45678|torus|26|It grows slowly, with a rough edge.
+Life without death|B3/S012345678|torus|82$79bo$78b3o$77bo2bo!|Nobody ever dies. Ladders grow out of it.
+Gnarl|B1/S1|none|o!|It takes one single cell to start it.
+Walled cities|B45678/S2345|torus|40|Busy towns behind quiet walls.
+Vote|B5678/S45678|torus|50|Each does what most around it do.
+2x2|B36/S125|none|30|Made of blocks of two by two, if one looks closely.
+Morley|B368/S245|none|25|Also called Move. It settles, and small things fly.
+Frogs|B34/S12/3|torus|20|Sparks that hop.

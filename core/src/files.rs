@@ -6,8 +6,10 @@ use std::fmt::{self, Write};
 use std::rc::Rc;
 
 use crate::hash::Hash;
+use crate::grid;
 use crate::pack::Pack;
 use crate::rle::{self, Board, Wrong, BOARD, FAR, MOST};
+use crate::rule::{Rule, LIFE};
 use crate::say::commas;
 
 /// The longest file that is read.
@@ -68,16 +70,6 @@ pub fn read(bytes: &[u8]) -> Result<Found, String> {
     Err("This doesn't look like a pattern. RLE, .cells and .mc files can be read.".into())
 }
 
-/// Life by any of its names. Err: the rule it is for.
-fn check_rule(rule: &str) -> Result<(), String> {
-    let r: String = rule.trim().to_ascii_uppercase().chars().filter(|c| !c.is_whitespace()).collect();
-    // A size after a colon says how large its world is: ours has no edges.
-    match r.split(':').next().unwrap_or("") {
-        "" | "B3/S23" | "S23/B3" | "23/3" | "B3S23" | "LIFE" => Ok(()),
-        _ => Err(format!("This pattern is for another rule, {}. Only Life, B3/S23, runs here.", tidy(rule, 20))),
-    }
-}
-
 /// Somebody else's words, short and in signs the screen has.
 fn tidy(s: &str, most: usize) -> String {
     let s: String = s.trim().chars().map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' }).collect();
@@ -92,7 +84,7 @@ fn too_many() -> String { format!("This pattern is too big here: more than {} sq
 
 fn run_length(text: &str) -> Result<Found, String> {
     let (mut name, mut at, mut board) = (String::new(), (0, 0), None);
-    let mut size = None;
+    let (mut size, mut rule) = (None, LIFE);
     let mut rest = text;
     while let Some((line, after)) = rest.split_once('\n').or((!rest.is_empty()).then_some((rest, ""))) {
         let l = line.trim();
@@ -101,11 +93,11 @@ fn run_length(text: &str) -> Result<Found, String> {
         } else if let Some((x, y)) = l.strip_prefix("#CXRLE Pos=").and_then(|p| p.split_whitespace().next()?.split_once(',')) {
             at = (x.parse().unwrap_or(0), y.parse().unwrap_or(0));
         } else if let Some((w, h)) = l.strip_prefix("#C board ").and_then(|b| b.split_once(' ')) {
-            board = w.parse().ok().zip(h.parse().ok()).map(|(w, h)| Board { w, h }).filter(Board::good);
+            board = w.parse().ok().zip(h.parse().ok()).map(|(w, h)| Board { w, h, rule: LIFE }).filter(Board::good);
         } else if l.starts_with('x') && l.contains('=') {
             let field = |k: &str| l.split(',').filter_map(|p| p.split_once('=')).find(|p| p.0.trim() == k).map(|p| p.1.trim());
             // The rule may have a comma of its own.
-            check_rule(l.split_once("rule").and_then(|r| r.1.split_once('=')).map_or("", |r| r.1))?;
+            rule = Rule::read(l.split_once("rule").and_then(|r| r.1.split_once('=')).map_or("", |r| r.1))?;
             let n = |k: &str| field(k).and_then(|v| v.parse::<i32>().ok()).filter(|n| (0..=FAR).contains(n));
             size = Some(n("x").zip(n("y")).ok_or("The line with x = and y = can't be read.")?);
             rest = after;
@@ -118,45 +110,52 @@ fn run_length(text: &str) -> Result<Found, String> {
     if !(-FAR..=FAR).contains(&at.0) || !(-FAR..=FAR).contains(&at.1) {
         at = (0, 0);
     }
-    let p = rle::body(rest, None, at).map_err(|w| match w {
+    // More than two kinds have a world of a certain size: there it goes to the middle, or where
+    // it was if it comes from here.
+    let at = if rule.kinds > 2 && board.is_none() { (0, 0) } else { at };
+    let p = rle::body(rest, None, at, rule.kinds).map_err(|w| match w {
         Wrong::Cut => "The end of this file is missing: there is no ! in it.".to_string(),
-        Wrong::Sign(c) if c.is_ascii_uppercase() || c == '.' => "This pattern has cells of more than two kinds. Life has only live and dead ones.".into(),
+        Wrong::Sign(c) if c.is_ascii_uppercase() || c == '.' => format!("This pattern has cells of more kinds than its rule, {}.", rule.text()),
         Wrong::Sign(c) => format!("There is a sign in it that doesn't belong there: {}", tidy(&c.to_string(), 1)),
         Wrong::Big => too_many(),
+        Wrong::Far if rule.kinds > 2 => format!("This pattern is too large: a world with fading cells has {} by {} here.", grid::WIDE, grid::HIGH),
         Wrong::Far => "This pattern reaches farther than a million cells. A .mc file could hold it.".into(),
     })?;
     // The size in the first line is only a promise. If it is too small something is missing or wrong.
-    if let (Some((w, h)), Some(b)) = (size, p.bounds()) {
+    if let (Some((w, h)), Some(b)) = (size, grid::flat(&p, rule)) {
         if b.x1 - at.0 as i64 >= w as i64 || b.y1 - at.1 as i64 >= h as i64 {
             return Err(format!("It says it is {w} by {h} cells, but there is more in it. The file is damaged."));
         }
     }
-    found(name, p, board)
+    found(name, p, board, rule)
 }
 
-fn found(name: String, p: Pack, board: Option<Board>) -> Result<Found, String> {
+fn found(name: String, p: Pack, board: Option<Board>, rule: Rule) -> Result<Found, String> {
     if p.is_empty() {
         return Err("There is no live cell in this file.".into());
     }
+    let usual = if rule.kinds > 2 { crate::worlds::board(rule) } else { Board { rule, ..BOARD } };
     // What has a place keeps it; everything else goes to the middle.
-    let p = match p.bounds() {
+    let p = match grid::flat(&p, rule) {
         Some(b) if board.is_none() => {
-            let (dx, dy) = (BOARD.w as i64 / 2 - (b.x0 + b.x1 + 1).div_euclid(2), BOARD.h as i64 / 2 - (b.y0 + b.y1 + 1).div_euclid(2));
+            let (dx, dy) = (usual.w as i64 / 2 - (b.x0 + b.x1 + 1).div_euclid(2), usual.h as i64 / 2 - (b.y0 + b.y1 + 1).div_euclid(2));
             // A large one goes there by whole blocks: that needs no memory.
-            if p.blocks().len() < SMALL { p.moved(dx as i32, dy as i32) } else { p.moved_blocks((dx >> 3) as i32, (dy >> 3) as i32) }
+            if p.blocks().len() < SMALL || rule.kinds > 2 { p.moved(dx as i32, dy as i32) } else { p.moved_blocks((dx >> 3) as i32, (dy >> 3) as i32) }
         }
         _ => p,
     };
-    Ok(Found { name, what: What::Cells(p, board.unwrap_or(BOARD)) })
+    Ok(Found { name, what: What::Cells(p, board.map_or(usual, |b| Board { rule, ..b })) })
 }
 
 fn cells(text: &str) -> Result<Found, String> {
     let mut name = String::new();
-    let (mut wrong, mut far) = (None, false);
+    let (mut wrong, mut far, mut rule) = (None, false, Ok(LIFE));
     let mut y = -1;
     let all = text.lines().filter(|l| {
         if let Some(n) = l.trim_start_matches(['!', ' ']).strip_prefix("Name:") {
             name = tidy(n, NAME);
+        } else if let Some(r) = l.trim_start_matches(['!', ' ']).strip_prefix("Rule:") {
+            rule = Rule::read(r);
         }
         !l.starts_with('!')
     });
@@ -181,7 +180,8 @@ fn cells(text: &str) -> Result<Found, String> {
     if let Some(c) = wrong {
         return Err(format!("A .cells file has only dots and the letter O. This one has: {}", tidy(&c.to_string(), 1)));
     }
-    found(name, p.ok_or_else(too_many)?, None)
+    let rule = rule.and_then(|r| if r.kinds > 2 { Err("A .cells file has only two kinds of cells, and its rule needs more.".into()) } else { Ok(r) })?;
+    found(name, p.ok_or_else(too_many)?, None, rule)
 }
 
 /// The squares of a macrocell file, one line each. `None` in place of a damaged one.
@@ -194,7 +194,9 @@ fn macrocell(text: &str) -> Result<Found, String> {
     let mut name = String::new();
     for l in text.lines().skip(1) {
         if let Some(r) = l.strip_prefix("#R") {
-            check_rule(r)?;
+            if Rule::read(r)?.kinds > 2 {
+                return Err("This macrocell file has more than two kinds of cells. An RLE file of it could be read.".into());
+            }
         } else if let Some(n) = l.strip_prefix("#N") {
             name = tidy(n, NAME);
         }
@@ -224,6 +226,9 @@ fn macrocell(text: &str) -> Result<Found, String> {
 
 /// The universe in a macrocell file that [`read`] found in order.
 pub fn tree(text: &str) -> Option<Hash> { Hash::from_tree(crate::universe::NODES, squares(text).flatten()).ok()? }
+
+/// Its rule.
+pub fn rule_of(text: &str) -> Rule { text.lines().find_map(|l| Rule::read(l.strip_prefix("#R")?).ok()).unwrap_or(LIFE) }
 
 type Line = (u8, u64, [u32; 4]);
 /// The largest square that is read: 2 to this many cells wide.
@@ -257,19 +262,26 @@ fn node(l: &str) -> Option<Line> {
     (v.next().is_none() && (4..=100).contains(&level)).then_some((level as u8, 0, kids))
 }
 
-/// Write cells as a file. An error only comes from `out`, which may be full.
-pub fn write_cells(kind: Kind, name: &str, generation: u64, p: &Pack, out: &mut dyn Write) -> fmt::Result {
-    let b = p.bounds();
+/// Write cells as a file. An error only comes from `out`, which may be full, or from cells
+/// of more kinds than this sort of file knows.
+pub fn write_cells(kind: Kind, name: &str, generation: u64, p: &Pack, rule: Rule, out: &mut dyn Write) -> fmt::Result {
+    let b = grid::flat(p, rule);
     if kind == Kind::Rle {
         writeln!(out, "#N {name}\n#C {}", note(generation))?;
         if let Some(b) = b {
             writeln!(out, "#CXRLE Pos={},{} Gen={generation}", b.x0, b.y0)?;
         }
-        writeln!(out, "x = {}, y = {}, rule = B3/S23", b.map_or(0, |b| b.width()), b.map_or(0, |b| b.height()))?;
-        rle::write_body(p, out)?;
+        writeln!(out, "x = {}, y = {}, rule = {}", b.map_or(0, |b| b.width()), b.map_or(0, |b| b.height()), rule.text())?;
+        rle::write_body(p, rule, out)?;
         return out.write_char('\n');
     }
+    if rule.kinds > 2 {
+        return Err(fmt::Error);
+    }
     writeln!(out, "!Name: {name}\n!{}", note(generation))?;
+    if rule != LIFE {
+        writeln!(out, "!Rule: {}", rule.text())?;
+    }
     let Some(b) = b else { return Ok(()) };
     for y in b.y0..=b.y1 {
         let mut at = b.x0 as i32;
@@ -289,7 +301,7 @@ fn note(generation: u64) -> String { format!("Generation {}. Written by Life on 
 
 /// Write a quadtree as a macrocell file.
 pub fn write_tree(name: &str, generation: u64, h: &Hash, out: &mut dyn Write) -> fmt::Result {
-    writeln!(out, "[M2] (Life on a Precursor)\n#R B3/S23\n#N {name}\n#C {}", note(generation))?;
+    writeln!(out, "[M2] (Life on a Precursor)\n#R {}\n#N {name}\n#C {}", h.rule().text(), note(generation))?;
     let mut went = Ok(());
     h.tree(|level, bits, kids| {
         if went.is_ok() {

@@ -1,5 +1,7 @@
 //! The universe as a whole: both engines, whichever it takes, the way back, the end of a run.
 mod common;
+use life_core::rule::LIFE;
+use std::collections::BTreeMap;
 use common::*;
 use life_core::field::Walls;
 use life_core::pack::Pack;
@@ -109,22 +111,22 @@ fn all_roads_lead_to_the_same_universe() {
 fn walls_and_going_back() {
     let mut d = Dice(seed(9));
     for round in 0..30 {
-        let w = Walls { w: 84, h: 104, wrap: d.roll(2) == 0 };
-        let mut c: Cells = (0..84 * 104).filter(|_| d.roll(4) == 0).map(|i| (i % 84, i / 84)).collect();
+        let w = Walls { w: 84, h: 104, edge: EDGES[d.roll(4) as usize] };
+        let mut c: BTreeMap<(i32, i32), u8> = (0..84 * 104).filter(|_| d.roll(4) == 0).map(|i| ((i % 84, i / 84), 1)).collect();
         let mut u = Universe::new();
-        u.begin(Pack::from_cells(c.iter().copied()), Some(w));
-        let mut at_100 = Cells::new();
+        u.begin(Pack::from_cells(c.keys().copied()), Some(w));
+        let mut at_100 = BTreeMap::new();
         for g in 0..160 {
             if g == 100 {
                 at_100 = c.clone();
             }
-            c = walled(&c, 84, 104, w.wrap);
+            c = walled(LIFE, &c, 84, 104, w.edge);
         }
         go(&mut u, 160, 3000);
-        assert_eq!(cells(&u.pack().unwrap()), c, "round {round}");
+        assert!(cells(&u.pack().unwrap()).iter().eq(c.keys()), "round {round}");
         assert!(u.back(100));
         go(&mut u, 100, 3000);
-        assert_eq!(cells(&u.pack().unwrap()), at_100);
+        assert!(cells(&u.pack().unwrap()).iter().eq(at_100.keys()));
     }
 }
 

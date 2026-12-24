@@ -14,6 +14,7 @@
 
 use crate::field::SIDE;
 use crate::pack::{Block, Bounds, Pack};
+use crate::rule::{Rule, LIFE};
 
 /// No node. The first one is never handed out.
 const NONE: u16 = 0;
@@ -77,6 +78,7 @@ pub struct Hash {
     room: usize,
     empty: [u16; TOP as usize + 1],
     root: u16,
+    rule: Rule,
     /// Steps are 2 to this many generations.
     speed: u8,
     /// What a step in progress still needs.
@@ -113,6 +115,7 @@ impl Hash {
             room: room - 1,
             empty: [NONE; TOP as usize + 1],
             root: NONE,
+            rule: LIFE,
             speed: 0,
             held: Vec::with_capacity(256),
             left: 0,
@@ -322,7 +325,7 @@ impl Hash {
             self.left = self.left.saturating_sub(15);
             self.worked += 14;
             let q = k.map(|i| self.kids(i));
-            let r = small(&q, 1 << self.speed.min(2));
+            let r = small(&q, 1 << self.speed.min(2), self.rule);
             self.find(r, LEAF)?
         } else {
             self.left = self.left.saturating_sub(12);
@@ -377,6 +380,16 @@ impl Hash {
         }
         Ok(out)
     }
+
+    /// Follow another rule: then nothing is known any more.
+    pub fn set_rule(&mut self, r: Rule) {
+        if r != self.rule {
+            self.rule = r;
+            self.nodes.iter_mut().for_each(|n| n.later = NONE);
+        }
+    }
+
+    pub fn rule(&self) -> Rule { self.rule }
 
     /// Change the length of a step. What is known about squares too small to
     /// notice stays.
@@ -900,7 +913,8 @@ fn quarters(bits: u64) -> [u16; 4] {
 
 /// 16 by 16 cells, given as four leaves: the 8 by 8 in the middle after `gens`
 /// generations, four at most.
-fn small(q: &[[u16; 4]; 4], gens: u32) -> [u16; 4] {
+fn small(q: &[[u16; 4]; 4], gens: u32, rule: Rule) -> [u16; 4] {
+    let life = rule == LIFE;
     let mut rows = [0u32; 16];
     for (y, r) in rows.iter_mut().enumerate() {
         let (two, by) = (y / 8 * 2, 4 * (y % 4));
@@ -923,7 +937,7 @@ fn small(q: &[[u16; 4]; 4], gens: u32) -> [u16; 4] {
             let m = (a.1 & b.1) | (c.1 & (a.1 ^ b.1));
             let (n2, m2) = (p ^ k, p & k);
             let (n4, n8) = (m ^ m2, m & m2);
-            rows[y] = !n8 & ((n1 & n2 & !n4) | (rows[y] & !n1 & !n2 & n4));
+            rows[y] = if life { !n8 & ((n1 & n2 & !n4) | (rows[y] & !n1 & !n2 & n4)) } else { rule.next32(rows[y], n1, n2, n4, n8) };
             (a, b) = (b, c);
         }
     }

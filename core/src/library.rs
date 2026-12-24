@@ -140,7 +140,7 @@ pub fn get(i: usize) -> Option<Machine> { all().nth(i) }
 
 impl Machine {
     /// Its cells, with their middle at 0, 0.
-    pub fn pack(&self) -> Pack { rle::body(self.cells, None, (0, 0)).unwrap_or_default().centred() }
+    pub fn pack(&self) -> Pack { rle::body(self.cells, None, (0, 0), 2).unwrap_or_default().centred() }
 
     fn fits(&self, word: &str) -> bool {
         let f = self.fact;

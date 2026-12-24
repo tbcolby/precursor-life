@@ -9,9 +9,11 @@
 
 use std::rc::Rc;
 
-use crate::field::{Field, Full, Walls};
+use crate::field::{Edge, Field, Full, Walls};
+use crate::grid::{Grid, LAYERS};
 use crate::hash::{Hash, Stop};
 use crate::pack::{Block, Bounds, Pack};
+use crate::rule::{Rule, LIFE};
 use crate::watch::{Outcome, Watch};
 
 /// Tiles of the field and nodes of the quadtree: 117 and 134 KB, never both at once.
@@ -29,6 +31,8 @@ const MARK_EVERY: u64 = 64;
 /// counts in: a hundred instructions. Measured in an emulator.
 const TILE_UNITS: u64 = 35;
 const STEP_UNITS: u64 = 100;
+/// And for a generation of the grid.
+const GRID_UNITS: u64 = 2000;
 /// One piece of work in the quadtree.
 const NODE_UNITS: u64 = 3;
 /// A way that costs the field less than this is walked: 50 ms.
@@ -39,6 +43,8 @@ pub const SHORT: u64 = 50_000;
 enum Space {
     Field(Field),
     Hash(Hash),
+    /// More than two kinds of cells.
+    Grid(Grid),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +111,7 @@ pub struct Universe {
     start: Option<Pack>,
     make: Option<Make>,
     walls: Option<Walls>,
+    rule: Rule,
     /// Snapshots, oldest first.
     past: Vec<(u64, Pack)>,
     watch: Watch,
@@ -130,6 +137,7 @@ impl Universe {
             gait: Gait::Steps,
             wide: false,
             walls: None,
+            rule: LIFE,
             past: Vec::new(),
             watch: Watch::default(),
             tuner: Tuner::default(),
@@ -139,11 +147,18 @@ impl Universe {
         }
     }
 
+    /// The rule for what begins next.
+    pub fn set_rule(&mut self, r: Rule) { self.rule = r; }
+
+    pub fn rule(&self) -> Rule { self.rule }
+
     /// Generation 0 of something new. False if it is too big: then it is empty here.
+    /// With more than two kinds of cells the world always has the size of a [`Grid`].
     pub fn begin(&mut self, cells: Pack, walls: Option<Walls>) -> bool {
+        let walls = if self.rule.kinds > 2 { Some(Grid::new(self.rule, walls.map_or(Edge::Torus, |w| w.edge)).walls()) } else { walls };
         // The old one goes first: there is no room for two.
-        *self = Self { walls, short: self.short, ..Self::new() };
-        self.space = Self::hold(&cells, walls);
+        *self = Self { walls, rule: self.rule, short: self.short, ..Self::new() };
+        self.space = self.hold(&cells);
         let ok = self.space.is_some();
         if ok {
             self.start = Some(cells);
@@ -159,23 +174,43 @@ impl Universe {
         u
     }
 
+    fn made(&self, make: &Make) -> Option<Space> {
+        let mut h = make().filter(|_| self.rule.kinds == 2)?;
+        h.set_rule(self.rule);
+        Some(Space::Hash(h))
+    }
+
     /// Generation 0 of something that only the quadtree can hold.
     pub fn begin_with(&mut self, make: Make) -> bool {
-        *self = Self { short: self.short, start: None, make: Some(make.clone()), ..Self::new() };
-        self.space = make().map(Space::Hash);
+        *self = Self { rule: self.rule, short: self.short, start: None, make: Some(make.clone()), ..Self::new() };
+        self.space = self.made(&make);
         self.look();
         self.space.is_some()
     }
 
-    fn hold(p: &Pack, walls: Option<Walls>) -> Option<Space> {
-        if let Ok(mut f) = Field::from_pack(p, TILES) {
-            f.set_walls(walls);
-            return Some(Space::Field(f));
+    fn hold(&self, p: &Pack) -> Option<Space> {
+        if self.rule.kinds > 2 {
+            return Some(Space::Grid(Grid::from_pack(p, self.rule, self.walls.map_or(Edge::Torus, |w| w.edge))));
         }
-        if walls.is_some() {
+        if let Ok(f) = Field::from_pack(p, TILES) {
+            return Some(self.field(f));
+        }
+        if self.walls.is_some() {
             return None;
         }
-        Hash::from_pack(p, NODES).ok().map(Space::Hash)
+        self.tree_of(p)
+    }
+
+    fn field(&self, mut f: Field) -> Space {
+        f.set_rule(self.rule);
+        f.set_walls(self.walls);
+        Space::Field(f)
+    }
+
+    fn tree_of(&self, p: &Pack) -> Option<Space> {
+        let mut h = Hash::from_pack(p, NODES).ok()?;
+        h.set_rule(self.rule);
+        Some(Space::Hash(h))
     }
 
     fn look(&mut self) {
@@ -200,13 +235,19 @@ impl Universe {
         match &self.space {
             Some(Space::Field(f)) => f.population() == 0,
             Some(Space::Hash(h)) => h.is_empty(),
+            // Somebody may still be fading.
+            Some(Space::Grid(g)) => g.population() == 0 && g.pack().is_empty(),
             None => true,
         }
     }
 
+    /// Has a cell died and not gone yet?
+    pub fn fades(&self, x: i64, y: i64) -> bool { matches!(&self.space, Some(Space::Grid(g)) if g.kind(x, y) > 1) }
+
     pub fn population(&mut self) -> u64 {
         match &self.space {
             Some(Space::Field(f)) => f.population(),
+            Some(Space::Grid(g)) => g.population(),
             Some(Space::Hash(h)) => {
                 let n = match self.counted {
                     Some((g, n)) if g == self.age => n,
@@ -223,6 +264,7 @@ impl Universe {
         match self.space.as_ref()? {
             Space::Field(f) => f.bounds(),
             Space::Hash(h) => h.bounds(),
+            Space::Grid(g) => all_of(g),
         }
     }
 
@@ -231,6 +273,7 @@ impl Universe {
         match self.space.as_ref()? {
             Space::Field(f) => f.body(),
             Space::Hash(h) => h.body(),
+            Space::Grid(g) => all_of(g),
         }
     }
 
@@ -238,6 +281,7 @@ impl Universe {
         match &self.space {
             Some(Space::Field(f)) => f.get(x, y),
             Some(Space::Hash(h)) => h.get(x, y),
+            Some(Space::Grid(g)) => g.kind(x, y) == 1,
             None => false,
         }
     }
@@ -253,6 +297,7 @@ impl Universe {
         let space = match &self.space {
             Some(Space::Field(f)) => f.bytes(),
             Some(Space::Hash(h)) => h.bytes(),
+            Some(Space::Grid(g)) => g.bytes(),
             None => 0,
         };
         space + self.start.as_ref().map_or(0, Pack::bytes) + self.past.iter().map(|p| p.1.bytes()).sum::<usize>()
@@ -263,6 +308,7 @@ impl Universe {
         match self.space.as_ref() {
             Some(Space::Field(f)) => f.pack_within(BLOCKS),
             Some(Space::Hash(h)) => h.pack(BLOCKS),
+            Some(Space::Grid(g)) => Some(g.pack()),
             None => Some(Pack::default()),
         }
     }
@@ -289,6 +335,9 @@ impl Universe {
     /// Less memory, with the past if that is possible. False if it is still a lot: then
     /// the past is gone.
     pub fn small(&mut self) -> bool {
+        if let Some(Space::Grid(_)) = &self.space {
+            return true;
+        }
         let ok = self.use_hash()
             && match &mut self.space {
                 Some(Space::Hash(h)) => h.shrink(RESTING),
@@ -298,6 +347,13 @@ impl Universe {
             self.forget();
         }
         ok
+    }
+
+    /// Squares of a world with more than two kinds of cells, see [`Grid::each`].
+    pub fn each_kind(&self, f: impl FnMut(i64, i64, &[[u32; 32]; LAYERS])) {
+        if let Some(Space::Grid(g)) = &self.space {
+            g.each(f);
+        }
     }
 
     /// The cells in a box, if they take no more than `most` blocks.
@@ -325,14 +381,19 @@ impl Universe {
                     out.push(Block { x: (x >> 3) as i32, y: (y >> 3) as i32, bits });
                 }
             }),
+            Space::Grid(_) => return None,
         }
         (out.len() <= most).then(|| Pack::from_blocks(out))
     }
 
     /// See [`Field::each`] and [`Hash::each`].
-    pub fn each_tile(&self, f: impl FnMut(i64, i64, &[u32; 32])) -> bool {
+    pub fn each_tile(&self, mut f: impl FnMut(i64, i64, &[u32; 32])) -> bool {
         if let Some(Space::Field(s)) = &self.space {
             s.each(f);
+            return true;
+        }
+        if let Some(Space::Grid(g)) = &self.space {
+            g.each(|x, y, l| f(x, y, &l[0]));
             return true;
         }
         self.space.is_none()
@@ -352,13 +413,15 @@ impl Universe {
     /// Change one cell. False if there is no room.
     pub fn set(&mut self, x: i32, y: i32, alive: bool) -> bool {
         if self.space.is_none() {
-            let mut f = Field::new(TILES);
-            f.set_walls(self.walls);
-            self.space = Some(Space::Field(f));
+            self.space = self.hold(&Pack::default());
         }
         let ok = self.use_field()
             && match &mut self.space {
                 Some(Space::Field(f)) => f.set(x, y, alive).is_ok(),
+                Some(Space::Grid(g)) => {
+                    g.set(x, y, alive);
+                    true
+                }
                 _ => false,
             };
         self.rewritten();
@@ -370,10 +433,10 @@ impl Universe {
         // There is no room for both, so the old one waits as blocks.
         let Some(before) = self.pack() else { return false };
         self.space = None;
-        self.space = Self::hold(cells, self.walls);
+        self.space = self.hold(cells);
         let ok = self.space.is_some();
         if !ok {
-            self.space = Self::hold(&before, self.walls);
+            self.space = self.hold(&before);
         }
         self.rewritten();
         ok
@@ -400,13 +463,12 @@ impl Universe {
                 // Give the memory back first.
                 drop(h);
                 match Field::from_pack(&p, TILES) {
-                    Ok(mut f) => {
-                        f.set_walls(self.walls);
-                        self.space = Some(Space::Field(f));
+                    Ok(f) => {
+                        self.space = Some(self.field(f));
                         true
                     }
                     Err(Full) => {
-                        self.space = Hash::from_pack(&p, NODES).ok().map(Space::Hash);
+                        self.space = self.tree_of(&p);
                         false
                     }
                 }
@@ -426,19 +488,15 @@ impl Universe {
                     return false;
                 };
                 drop(f);
-                match Hash::from_pack(&p, NODES) {
-                    Ok(h) => {
-                        self.space = Some(Space::Hash(h));
-                        true
-                    }
-                    Err(_) => {
-                        self.space = Self::hold(&p, self.walls);
-                        false
-                    }
+                self.space = self.tree_of(&p);
+                let ok = self.space.is_some();
+                if !ok {
+                    self.space = self.hold(&p);
                 }
+                ok
             }
             s => {
-                let there = s.is_some();
+                let there = matches!(s, Some(Space::Hash(_)));
                 self.space = s;
                 there
             }
@@ -463,7 +521,7 @@ impl Universe {
         }
         // Been there: a snapshot saves the way.
         if let Some(i) = self.past.iter().rposition(|p| p.0 > self.age && p.0 <= to) {
-            if let Some(s) = Self::hold(&self.past[i].1, self.walls) {
+            if let Some(s) = self.hold(&self.past[i].1) {
                 self.age = self.past[i].0;
                 self.space = Some(s);
             }
@@ -532,7 +590,22 @@ impl Universe {
         let mut used = 0;
         let from = self.age;
         while self.age < to && used < units {
-            let Some(Space::Field(f)) = &mut self.space else { break };
+            let f = match &mut self.space {
+                Some(Space::Field(f)) => f,
+                Some(Space::Grid(g)) => {
+                    g.step();
+                    used += GRID_UNITS;
+                    self.age += 1;
+                    let n = g.population();
+                    self.watch.see(self.age, n);
+                    note(self.age, n);
+                    if self.age % (4 * MARK_EVERY) == 0 {
+                        self.remember();
+                    }
+                    continue;
+                }
+                _ => break,
+            };
             let before = f.worked;
             if f.step().is_err() {
                 self.tuner.walking = false;
@@ -648,6 +721,7 @@ impl Universe {
         let p = match &self.space {
             Some(Space::Field(f)) => f.pack_within(MOST),
             Some(Space::Hash(h)) => h.pack(MOST),
+            Some(Space::Grid(g)) => Some(g.pack()).filter(|p| p.blocks().len() <= MOST),
             None => None,
         };
         let Some(p) = p else { return };
@@ -675,7 +749,7 @@ impl Universe {
         let i = self.past.partition_point(|p| p.0 <= to);
         if let (0, Some(make)) = (i, self.make.clone()) {
             self.space = None;
-            (self.space, self.age, self.counted) = (make().map(Space::Hash), 0, None);
+            (self.space, self.age, self.counted) = (self.made(&make), 0, None);
             self.tuner = Tuner::default();
             return self.space.is_some();
         }
@@ -686,11 +760,17 @@ impl Universe {
         };
         let p = p.clone();
         self.space = None;
-        let Some(s) = Self::hold(&p, self.walls) else { return false };
+        let Some(s) = self.hold(&p) else { return false };
         (self.space, self.age, self.counted) = (Some(s), age, None);
         self.tuner = Tuner::default();
         true
     }
+}
+
+/// The whole world of a grid.
+fn all_of(g: &Grid) -> Option<Bounds> {
+    let w = g.walls();
+    Some(Bounds { x0: 0, y0: 0, x1: w.w as i64 - 1, y1: w.h as i64 - 1 })
 }
 
 impl Default for Universe {

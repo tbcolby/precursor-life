@@ -1,6 +1,8 @@
 //! A small board to look at one thing alone: 160 by 160 cells. What comes to its edge
 //! is taken away, so that a glider on its way out leaves nothing behind.
 
+use crate::rule::{Rule, LIFE};
+
 pub const SIDE: i32 = 160;
 const WORDS: usize = SIDE as usize / 32;
 type Rows = Box<[[u32; WORDS]; SIDE as usize]>;
@@ -13,16 +15,19 @@ pub struct Slide {
     to: usize,
     /// Cells that were taken away at the edge.
     pub gone: u32,
+    pub rule: Rule,
 }
 
 /// Sum of three bits, thirty-two times.
 fn add3(a: u32, b: u32, c: u32) -> (u32, u32) { (a ^ b ^ c, (a & b) | (c & (a ^ b))) }
 
 impl Default for Slide {
-    fn default() -> Self { Self { now: Box::new([[0; WORDS]; SIDE as usize]), then: Box::new([[0; WORDS]; SIDE as usize]), from: 0, to: 0, gone: 0 } }
+    fn default() -> Self { Self { now: Box::new([[0; WORDS]; SIDE as usize]), then: Box::new([[0; WORDS]; SIDE as usize]), from: 0, to: 0, gone: 0, rule: LIFE } }
 }
 
 impl Slide {
+    pub fn by(rule: Rule) -> Self { Self { rule, ..Self::default() } }
+
     pub fn clear(&mut self) {
         self.now.fill([0; WORDS]);
         (self.from, self.to, self.gone) = (0, 0, 0);
@@ -80,7 +85,7 @@ impl Slide {
             let (l, m, h) = (if i > 0 { r[i - 1] } else { 0 }, r[i], if i + 1 < WORDS { r[i + 1] } else { 0 });
             add3(m << 1 | l >> 31, m, m >> 1 | h << 31)
         };
-        let (mut first, mut last) = (usize::MAX, 0);
+        let (mut first, mut last, life) = (usize::MAX, 0, self.rule == LIFE);
         for y in from..to {
             for i in 0..WORDS {
                 let (a, b, c) = (sum(&self.now[y - 1], i), sum(&self.now[y], i), sum(&self.now[y + 1], i));
@@ -91,7 +96,7 @@ impl Slide {
                 let (n1, k) = add3(a.0, b.0, c.0);
                 let (p, m) = add3(a.1, b.1, c.1);
                 let (n2, n4, n8) = (p ^ k, m ^ (p & k), m & p & k);
-                let next = !n8 & ((n1 & n2 & !n4) | (me & !n1 & !n2 & n4));
+                let next = if life { !n8 & ((n1 & n2 & !n4) | (me & !n1 & !n2 & n4)) } else { self.rule.next32(me, n1, n2, n4, n8) };
                 if next != 0 {
                     self.then[y][i] = next;
                     (first, last) = (first.min(y), y + 1);

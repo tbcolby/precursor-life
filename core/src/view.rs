@@ -1,5 +1,6 @@
 //! What part of the universe shows, how large, and drawing it.
 
+use crate::field::Edge;
 use crate::pack::Bounds;
 use crate::picture::{area, Area, Ink, Picture};
 use crate::universe::Universe;
@@ -94,6 +95,12 @@ impl View {
     /// See all of a box, comfortably.
     pub fn show(&mut self, b: &Bounds, w: i32, h: i32, most: i8) {
         self.zoom = Self::fitting(b, w, h, 80, most);
+        (self.x, self.y) = (b.x0 + (b.width() / 2) as i64, b.y0 + (b.height() / 2) as i64);
+    }
+
+    /// See all of a box, as large as it goes.
+    pub fn show_all(&mut self, b: &Bounds, w: i32, h: i32, most: i8) {
+        self.zoom = Self::fitting(b, w, h, 100, most);
         (self.x, self.y) = (b.x0 + (b.width() / 2) as i64, b.y0 + (b.height() / 2) as i64);
     }
 
@@ -236,6 +243,17 @@ pub fn draw(p: &mut Picture, u: &Universe, view: &View, h: i32, style: Style, tr
                 *a = if style.night { !b & if i + 1 == n { last } else { !0 } } else { *b };
             }
         }
+    } else if d == 2 {
+        // The usual size for a crowd: sixteen cells at once.
+        for y in 0..m.size().1.min((h + 1) / 2) {
+            for (i, word) in m.row(y).iter().enumerate().filter(|w| *w.1 != 0) {
+                for (k, half) in [word & 0xffff, word >> 16].into_iter().enumerate() {
+                    for row in y * 2..(y * 2 + 2).min(h) {
+                        p.bits_at((i * 2 + k) as i32 * 32, row, apart(half) * 3, ink);
+                    }
+                }
+            }
+        }
     } else {
         let gap = (d >= 6) as i32;
         for y in 0..m.size().1.min((h + d - 1) / d) {
@@ -260,6 +278,7 @@ pub fn draw(p: &mut Picture, u: &Universe, view: &View, h: i32, style: Style, tr
             }
         }
     }
+    fading(p, u, view, h, ink);
     if style.trail && d >= PRINTS {
         trail.add(view, &m);
         let size = 1 + (d >= 12) as i32;
@@ -296,17 +315,66 @@ pub fn draw(p: &mut Picture, u: &Universe, view: &View, h: i32, style: Style, tr
         let c = view.coarse();
         let at = |v: i32, o: i64| (((v as i64) >> c) - o).clamp(-9999, 9999) as i32 * d;
         let a = Area { x0: at(0, x0) - 2, y0: at(0, y0) - 2, x1: at(wall.w, x0) + 1, y1: (at(wall.h, y0) + 1).min(h + 9) };
-        frame_in(p, a, h, if wall.wrap { 3 } else { 1 }, ink);
+        // Dots where one can go through.
+        let (across, down) = match wall.edge {
+            Edge::Dead => (1, 1),
+            Edge::Ring => (1, 3),
+            Edge::Torus | Edge::Twisted => (3, 3),
+        };
+        frame_in(p, a, h, across, down, ink);
     }
 }
 
-/// A frame of which nothing reaches below `h`; every `gap`-th dot.
-fn frame_in(p: &mut Picture, a: Area, h: i32, gap: i32, ink: Ink) {
+/// Sixteen bits, each with a gap after it.
+fn apart(bits: u32) -> u32 {
+    let b = (bits | bits << 8) & 0x00ff_00ff;
+    let b = (b | b << 4) & 0x0f0f_0f0f;
+    let b = (b | b << 2) & 0x3333_3333;
+    (b | b << 1) & 0x5555_5555
+}
+
+/// Cells that have died and still take up their place: the longer ago, the smaller.
+fn fading(p: &mut Picture, u: &Universe, view: &View, h: i32, ink: Ink) {
+    let last = u.rule().kinds as i32 - 2;
+    let (w, d) = (p.size().0, view.dots());
+    // From far away only those that live are seen.
+    if last < 1 || view.coarse() > 0 || d < 2 {
+        return;
+    }
+    let (_, _, x0, y0) = view.frame(w, h);
+    u.each_kind(|tx, ty, [_, a, b, e]| {
+        for y in 0..32 {
+            let mut left = a[y] | b[y] | e[y];
+            if d == 2 {
+                // There is room for one size only.
+                let (x, y) = (tx - x0, ty + y as i64 - y0);
+                if left != 0 && y >= 0 && y * 2 < h as i64 {
+                    p.bits_at(x as i32 * 2, y as i32 * 2, apart(left & 0xffff) * 3, ink);
+                    p.bits_at(x as i32 * 2 + 32, y as i32 * 2, apart(left >> 16) * 3, ink);
+                }
+                continue;
+            }
+            while left != 0 {
+                let i = left.trailing_zeros();
+                left &= left - 1;
+                let long = (a[y] >> i & 1) as i32 + 2 * (b[y] >> i & 1) as i32 + 4 * (e[y] >> i & 1) as i32;
+                let side = (d * (last + 1 - long) / (last + 2)).max(1);
+                let (x, y) = ((tx + i as i64 - x0) as i32 * d + (d - side) / 2, (ty + y as i64 - y0) as i32 * d + (d - side) / 2);
+                if x >= 0 && y >= 0 && x + side <= w && y + side <= h {
+                    p.fill(area(x, y, side, side), ink);
+                }
+            }
+        }
+    });
+}
+
+/// A frame of which nothing reaches below `h`; every so many dots.
+fn frame_in(p: &mut Picture, a: Area, h: i32, across: i32, down: i32, ink: Ink) {
     let w = p.size().0;
     for y in [a.y0, a.y1 - 1].into_iter().filter(|y| (0..h).contains(y)) {
-        (a.x0.max(0)..a.x1.min(w)).filter(|x| x % gap == 0).for_each(|x| p.dot(x, y, ink));
+        (a.x0.max(0)..a.x1.min(w)).filter(|x| x % across == 0).for_each(|x| p.dot(x, y, ink));
     }
     for x in [a.x0, a.x1 - 1].into_iter().filter(|x| (0..w).contains(x)) {
-        (a.y0.max(0)..a.y1.min(h)).filter(|y| y % gap == 0).for_each(|y| p.dot(x, y, ink));
+        (a.y0.max(0)..a.y1.min(h)).filter(|y| y % down == 0).for_each(|y| p.dot(x, y, ink));
     }
 }

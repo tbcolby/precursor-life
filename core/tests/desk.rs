@@ -1,10 +1,12 @@
 //! Every page with random keys, what is kept, and whether anything flashes.
 mod common;
 use common::*;
-use life_core::desk::{Action, Desk, Page, Refused, Shelf};
+use life_core::desk::{Action, Desk, Page, Refused, Shelf, With};
+use life_core::field::Edge;
 use life_core::glass::Glass;
 use life_core::pack::Pack;
 use life_core::picture::{Ink, Picture};
+use life_core::rule::LIFE;
 use life_core::screens;
 use life_core::universe::Universe;
 use precursor_appkit_core::keys::Key;
@@ -83,12 +85,13 @@ fn everything_kept_by_0_1_opens() {
         assert_eq!(common::cells(&d.universe.pack().unwrap()), listed(cells));
         keys(&mut d, "w ");
         let w = d.universe.walls().unwrap();
-        assert_eq!((w.w, w.h, w.wrap), (board.0, board.1, true));
+        assert_eq!((w.w, w.h, w.edge), (board.0, board.1, Edge::Torus));
         keys(&mut d, ">");
         while d.goal.is_some() {
             d.tick();
         }
-        let old = (0..100).fold(listed(cells), |c, _| walled(&c, board.0, board.1, true));
+        let old = (0..100).fold(listed(cells).into_iter().map(|p| (p, 1)).collect(), |c, _| walled(LIFE, &c, board.0, board.1, Edge::Torus));
+        let old: Cells = old.into_keys().collect();
         assert_eq!(common::cells(&d.universe.pack().unwrap()), old, "the same run as in 0.1");
         // Nothing was written over by looking.
         assert_eq!(m.all.borrow()["drawing"], file);
@@ -114,6 +117,10 @@ fn keep_the_saves_of_this_version() {
     // On the shelf: the glider gun as it is, and the film's giant, which is a macrocell file.
     keys(&mut d, &format!("/gosper\r s{}My gun\r", BACK.to_string().repeat(17)));
     keys(&mut d, &format!("{BACK}{}{RIGHT}\r s\r", BACK.to_string().repeat(7)));
+    // A rule of your own, and a world in which cells fade.
+    keys(&mut d, &format!("{}u{UP}\r6{}{DOWN}{DOWN}{DOWN}\r", BACK.to_string().repeat(9), BACK));
+    d.go_to(40);
+    keys(&mut d, "s\r");
     let to = format!("tests/saves/{}", env!("CARGO_PKG_VERSION"));
     std::fs::create_dir_all(&to).unwrap();
     m.all.borrow().iter().for_each(|(k, b)| std::fs::write(format!("{to}/{k}"), b).unwrap());
@@ -133,6 +140,7 @@ fn everything_kept_by_later_ones_opens() {
         (kept!("0.3.0", "best"), kept!("0.3.0", "drawing"), kept!("0.3.0", "looks"), kept!("0.3.0", "cells.txt")),
         (kept!("0.4.0", "best"), kept!("0.4.0", "drawing"), kept!("0.4.0", "looks"), kept!("0.4.0", "cells.txt")),
         (kept!("0.5.0", "best"), kept!("0.5.0", "drawing"), kept!("0.5.0", "looks"), kept!("0.5.0", "cells.txt")),
+        (kept!("0.6.0", "best"), kept!("0.6.0", "drawing"), kept!("0.6.0", "looks"), kept!("0.6.0", "cells.txt")),
     ] {
         let d = desk(&with(&[("best", best), ("drawing", drawing), ("looks", looks)]));
         assert_eq!((d.best.random, d.best.drawing, d.best.cells, d.night), (4213, 1875, 7, false));
@@ -158,6 +166,29 @@ fn the_shelves_of_earlier_ones_open() {
         keys(&mut d, &DOWN.to_string());
         assert_eq!((d.start.name(), d.universe.population()), ("My gun", 36));
     }
+}
+
+/// From 0.6 on things on the shelf have a rule, and there is one of your own.
+#[test]
+fn the_rules_of_earlier_ones_open() {
+    let files = [
+        ("mine", &include_bytes!("saves/0.6.0/mine")[..]),
+        ("mine-0", &include_bytes!("saves/0.6.0/mine-0")[..]),
+        ("mine-1", &include_bytes!("saves/0.6.0/mine-1")[..]),
+        ("mine-2", &include_bytes!("saves/0.6.0/mine-2")[..]),
+        ("rule", &include_bytes!("saves/0.6.0/rule")[..]),
+    ];
+    let mut d = desk(&with(&files));
+    assert_eq!(d.own.text(), "B236/S/4");
+    keys(&mut d, "/yours");
+    let of: Vec<_> = (0..3).map(|_| {
+        let it = (d.start.name().to_string(), d.rule.text(), d.universe.population());
+        keys(&mut d, &DOWN.to_string());
+        it
+    }).collect();
+    println!("{of:?}");
+    assert_eq!(of.iter().map(|i| (&i.0[..], &i.1[..])).collect::<Vec<_>>(), [("Brian's Brain", "B2/S/3"), ("Five cells", "B3/S23"), ("My gun", "B3/S23")]);
+    assert!(of[0].2 > 300);
 }
 
 #[test]
@@ -608,7 +639,7 @@ fn mash(part: u64, letters: &str, gap: u32) {
     let mut paper = Picture::new(screens::WIDE, 503);
     let mut judge = Judge::default();
     let (mut now, mut held, mut shown, mut most, mut left) = (0u64, 0, 0, 0, 0);
-    let mut pages = [0; 12];
+    let mut pages = [0; 16];
     for n in 0..12_000 {
         d.clock(now);
         if dice.roll(gap) == 0 {
@@ -653,6 +684,8 @@ fn random_keys_4() { mash(34, "/mMsgE\r\r\r unat5 \u{11}\u{12}\u{8}\u{8}\u{8}\u{
 #[test]
 fn random_keys_5() { mash(35, "iIiiii\r\r9 Ezxfnww\u{8}\u{8}\u{2190}\u{2191}\u{2192}\u{2193}\u{2193}\u{2193}+?rt,>", 6) }
 #[test]
+fn random_keys_6() { mash(36, "uuu\r\r\r\r 012345678eEw 9frn\u{8}\u{8}\u{2190}\u{2190}\u{2191}\u{2191}\u{2191}\u{2192}\u{2193}\u{2193}\u{2193}+>,i\u{11}", 8) }
+#[test]
 fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0l+\u{8}\u{2192}", 3) }
 
 /// Sixty presses, sixteen a second, of whatever repaints a lot: a large part of the
@@ -662,7 +695,7 @@ fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0l+\u{8}\u{2192}", 3) }
 fn quick_presses_do_not_swap_the_screen() {
     let field = Pack::from_cells((0..90_000).filter(|i| i % 7 < 5).map(|i| (i % 300, i / 300)));
     let file = life_core::rle::drawing(&field, life_core::rle::BOARD);
-    for (first, presses) in [("", "n"), ("\r", "n"), ("\r", "r"), ("", "\r\u{8}"), ("", "m\u{8}"), ("n", "m\u{8}"), ("n", "?\u{8}"), ("n", "\u{2190}\r\u{8}\u{2192}"), ("\u{2190}", "\r\u{8}"), ("\u{2190}\r", "zxf"), ("\u{2190}\r", "e\u{14}n"), ("\u{2190}\r", "rwn"), ("m", "\u{2193}"), ("\u{2190}\r", "i"), ("\u{2190}\ri", "n\u{2193}\r\u{8}i")] {
+    for (first, presses) in [("", "n"), ("\r", "n"), ("\r", "r"), ("", "\r\u{8}"), ("", "m\u{8}"), ("n", "m\u{8}"), ("n", "?\u{8}"), ("n", "\u{2190}\r\u{8}\u{2192}"), ("\u{2190}", "\r\u{8}"), ("\u{2190}\r", "zxf"), ("\u{2190}\r", "e\u{14}n"), ("\u{2190}\r", "rwn"), ("m", "\u{2193}"), ("\u{2190}\r", "i"), ("n", "u\u{8}"), ("u", "\u{2193}"), ("u\u{2191}\r", "4"), ("u\u{2193}\u{2193}\r", "wn"), ("\u{2190}\ri", "n\u{2193}\r\u{8}i")] {
         for odd in [0, 1] {
             let m = with(&[("drawing", file.as_bytes())]);
             let mut d = desk(&m);
@@ -775,6 +808,162 @@ fn the_microscope_is_never_long() {
         let kinds = d.census.as_ref().map(|c| (c.in_view(), c.things.len(), c.kinds.len()));
         println!("LOOK {:?} at {gens}: {n} ticks of 50 ms, {} alive, {kinds:?}, {:?}", d.start.name(), d.universe.population(), d.say);
     }
+}
+
+/// Every rule of the list at every speed, and one that turns everything over every time.
+#[test]
+fn no_rule_flashes() {
+    let strobe = with(&[("rule", b"B12345678/S")]);
+    let empty = Mem::default();
+    for i in 0..=Desk::<Mem>::worlds() {
+        let (m, at) = if i == Desk::<Mem>::worlds() { (&strobe, i - 1) } else { (&empty, i) };
+        let mut d = desk(m);
+        let mut g = Glass::new(screens::WIDE, 503);
+        let mut judge = Judge::default();
+        let mut now = 0;
+        keys(&mut d, &format!("u{}", DOWN.to_string().repeat(at)));
+        for next in ["", if d.start.name() == "Your own rule" { "\r\r" } else { "\r" }, "4", "7", "9", "z6", "z"] {
+            keys(&mut d, next);
+            for _ in 0..60 {
+                now += d.interval_ms() as u64;
+                d.clock(now);
+                d.tick();
+                g.show(now, |p| screens::draw(&mut d, p), |_, _| ());
+                judge.see(g.shown(), now);
+            }
+        }
+        assert_eq!(d.page, Page::Run);
+        println!("RULE {}: flashing at worst {}% of the screen", d.rule.text(), judge.worst);
+        assert!(judge.worst < 25);
+    }
+}
+
+// ---- other rules -----------------------------------------------------------------------------
+
+const UP: char = '\u{2191}';
+
+fn wait(d: &mut Desk<Mem>, n: usize) { (0..n).for_each(|_| { d.tick(); }) }
+
+#[test]
+fn the_page_of_rules_leaves_your_board_alone() {
+    let m = Mem::default();
+    let mut d = desk(&m);
+    five(&mut d);
+    keys(&mut d, "w");
+    d.go_to(100);
+    let (was, world) = (d.universe.pack().unwrap(), d.world());
+    // Your board is the third beginning, and the same cells under each rule.
+    keys(&mut d, &format!("u{LEFT}"));
+    assert_eq!((d.page, d.with), (Page::Rules, With::Yours));
+    assert_eq!(d.universe.population(), 5);
+    for _ in 0..Desk::<Mem>::worlds() {
+        keys(&mut d, &DOWN.to_string());
+        assert_eq!(d.universe.population(), 5, "{}", d.rule.text());
+        wait(&mut d, 30);
+    }
+    keys(&mut d, &format!("{BACK}"));
+    assert_eq!((d.page, d.rule, d.world(), d.universe.age()), (Page::Run, LIFE, world, 100));
+    assert!(d.universe.pack().unwrap() == was);
+    // Run one, look at the list again, and still find the way.
+    keys(&mut d, &format!("u{DOWN}\r5"));
+    wait(&mut d, 20);
+    assert_eq!(d.rule.text(), "B36/S23");
+    keys(&mut d, &format!("{BACK}"));
+    assert_eq!(d.page, Page::Rules);
+    keys(&mut d, &format!("{BACK}"));
+    assert_eq!((d.page, d.rule, d.universe.age()), (Page::Run, LIFE, 100));
+    // Nothing of all this is Life's record.
+    assert!(!m.all.borrow().contains_key("best"));
+    keys(&mut d, &format!("{BACK}m"));
+    assert_eq!((d.page, d.rule), (Page::Library, LIFE));
+}
+
+#[test]
+fn your_own_rule_is_kept() {
+    let m = Mem::default();
+    let mut d = desk(&m);
+    keys(&mut d, &format!("u{UP}"));
+    assert_eq!((d.start.name(), d.rule.text()), ("Your own rule", "B23/S/4".to_string()));
+    keys(&mut d, "\r");
+    assert_eq!(d.page, Page::Make);
+    // Born with 1 to 8, never with 0; then a survivor by the cursor, then the kinds.
+    keys(&mut d, "06");
+    assert_eq!(d.own.text(), "B236/S/4");
+    keys(&mut d, &format!("{DOWN} {DOWN}{RIGHT}"));
+    assert_eq!(d.own.text(), "B236/S6/5");
+    assert_eq!(d.rule, d.own);
+    keys(&mut d, "2");
+    assert_eq!((d.own.kinds, d.universe.walls().is_some()), (2, true));
+    keys(&mut d, "9\r");
+    assert_eq!((d.page, d.rule.text()), (Page::Run, "B236/S6".to_string()));
+    let e = desk(&m);
+    assert_eq!(e.own.text(), "B236/S6");
+    // From another one.
+    keys(&mut d, &format!("{BACK}{DOWN}{DOWN}e"));
+    assert_eq!((d.page, d.own.text(), desk(&m).own.text()), (Page::Make, "B36/S23".to_string(), "B36/S23".to_string()));
+    // What a later version wrote is not touched.
+    for bad in [&b"B3/S23/hexagonal"[..], b"", b"\xff"] {
+        let m = with(&[("rule", bad)]);
+        let mut d = desk(&m);
+        keys(&mut d, &format!("u{UP}\r5"));
+        assert_eq!(m.all.borrow()["rule"], bad);
+        assert!(d.say.is_some());
+    }
+}
+
+/// Drawn, kept, given out and taken in, with its rule and with all that fades.
+#[test]
+fn everything_keeps_its_rule() {
+    for (down, text) in [(1, "B36/S23"), (2, "B2/S/3"), (3, "B234/S2/5"), (12, "B23/S23/8"), (10, "B1357/S1357")] {
+        let m = Mem::default();
+        let mut d = desk(&m);
+        keys(&mut d, &format!("u{}\r", DOWN.to_string().repeat(down)));
+        assert_eq!(d.rule.text(), text);
+        d.go_to(33);
+        let was = d.universe.pack().unwrap();
+        keys(&mut d, "s\r");
+        // Everything that can hold it.
+        let goods = d.goods().unwrap();
+        assert!(!goods.files.is_empty(), "{text}: {:?}", d.say);
+        for (kind, file) in goods.files {
+            let mut e = desk(&Mem::default());
+            e.give(file.into_bytes()).unwrap_or_else(|e| panic!("{text} {kind:?}: {e}"));
+            assert_eq!(e.rule.text(), text, "{kind:?}");
+            let p = e.universe.pack().unwrap();
+            assert!(if d.rule.kinds > 2 { p.cells().count() == was.cells().count() } else { p.centred() == was.centred() }, "{text} {kind:?}");
+            assert_eq!(e.universe.population(), d.universe.population());
+        }
+        // One more cell in a corner, and it is your drawing.
+        d.go_to(33);
+        keys(&mut d, &format!("e{LEFT}\r{BACK}"));
+        let drawn = d.universe.pack().unwrap();
+        assert!(d.rule.text() == text && drawn != was, "{text}");
+        d.go_to(20);
+        let later = d.universe.pack().unwrap();
+        let mut e = desk(&m);
+        keys(&mut e, &format!("{LEFT}\r"));
+        assert_eq!((e.start.name(), e.rule.text()), ("Your drawing", text.to_string()));
+        assert!(e.universe.pack().unwrap() == drawn, "{text}");
+        e.go_to(20);
+        assert!(e.universe.pack().unwrap() == later, "{text}");
+        // And from the shelf.
+        keys(&mut e, &format!("{BACK}/yours\r"));
+        assert_eq!(e.rule.text(), text);
+        e.go_to(0);
+        assert!(e.universe.pack().unwrap() == was, "{text}");
+    }
+}
+
+#[test]
+fn records_are_for_life() {
+    let m = Mem::default();
+    let mut d = desk(&m);
+    // Random cells, and in the maze they settle soon.
+    keys(&mut d, &format!("u{RIGHT}{}\r9", DOWN.to_string().repeat(8)));
+    assert_eq!(d.rule.text(), "B3/S12345");
+    wait(&mut d, 400);
+    assert!(d.universe.outcome().is_some());
+    assert!(!d.record && !m.all.borrow().contains_key("best"));
 }
 
 /// Blinkers side by side, all in step, as fast as it goes.

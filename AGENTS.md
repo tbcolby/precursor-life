@@ -6,16 +6,19 @@ What the app does and how to use it is in [README.md](README.md), what changed w
 
 - `core/` (`life-core`, no Xous) holds all logic and draws every page into a one-bit picture. `src/` moves keys, bytes, boxes and sockets, and nothing else.
 - A picture reaches the screen only through `core/src/glass.rs`, which asks `calm.rs` whether it would flash.
-- Two engines, never both in memory: `field.rs` goes step by step, `hash.rs` leaps (HashLife). `universe.rs` tries both, chooses, and keeps the past.
+- Three engines, one in memory at a time: `field.rs` goes step by step, `hash.rs` leaps (HashLife), `grid.rs` is for more than two kinds of cells. `universe.rs` chooses, and keeps the past.
+- The rule (`rule.rs`) belongs to `Desk` and is handed on by `again`. A `Pack` of a grid has its layers of bits stacked, `grid::LAYER` rows apart: use `grid::flat` for its bounds.
+- `census.rs` is the microscope. It cuts the board into things and watches each on a `Slide`; `known.rs` is made by the ignored test `the_table_is_written`: run it two or three times when the library or the census changes, for it depends on itself.
 
 ## Rules that hold
 
 - **Nothing flashes.** Three changes of brightness and back in a second, over a fifth of the screen, is the limit, and a swap of a large part between light and dark happens once a second at most. There is no way around `glass.rs`.
 - **Memory: under 300 KB together**, screens, files and the door's thread included. `core/tests/memory.rs` counts every byte. While the door is open the universe rests in a small quadtree (`Universe::rest`).
-- **Nothing on the screen is believed.** Facts in `library.txt` are measured by a test. A finder is named only if it is sure.
+- **Nothing on the screen is believed.** Facts in `library.txt` are measured by a test, and what `worlds.txt` says by `tests/rules.rs`. A finder is named only if it is sure.
 - **Every save ever made opens.** One real shelf of each release is in `core/tests/saves/`; the ignored test `keep_the_saves_of_this_version` writes the next.
 - **A file from outside changes nothing** until it has been read to its end.
 - **One `NetManager`, for as long as the app runs** (`src/door.rs`). Dropping it cuts the connection that the standard library's sockets share.
+- What the quadtree has learned holds for one rule: `Hash::set_rule` forgets it. B0 is refused everywhere, because an empty square has to stay empty.
 - A step of the quadtree happens or doesn't. What it still needs is in `held`, because `find` may collect at any moment.
 - Pictures a second are new pictures, not refreshes of the display.
 
