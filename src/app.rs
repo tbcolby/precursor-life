@@ -35,11 +35,16 @@ impl Shelf for Kept {
     }
 }
 
+/// Between two pictures at least this much is left for keys.
+const LEAST_MS: usize = 10;
+
 pub struct App {
     screen: Screen,
     pub desk: Desk<Kept>,
     glass: Glass,
     clock: ticktimer_server::Ticktimer,
+    /// Milliseconds the last picture took to make.
+    spent: usize,
 }
 
 impl App {
@@ -53,6 +58,7 @@ impl App {
             glass: Glass::new(size.x as i32, size.y as i32),
             clock: ticktimer_server::Ticktimer::new().expect("no ticktimer"),
             screen,
+            spent: 0,
         }
     }
 
@@ -63,7 +69,9 @@ impl App {
 
     pub fn interval_ms(&self) -> usize {
         let ms = self.desk.interval_ms();
-        if self.glass.late() { ms.min(LATE_MS) } else { ms }
+        let ms = if self.glass.late() { ms.min(LATE_MS) } else { ms };
+        // The pump waits after a picture is done, so what that took is part of the time.
+        ms.saturating_sub(self.spent).max(LEAST_MS)
     }
 
     pub fn on_key(&mut self, key: Key) -> Action {
@@ -73,10 +81,13 @@ impl App {
 
     /// One picture.
     pub fn on_tick(&mut self) {
-        self.desk.clock(self.clock.elapsed_ms());
+        let began = self.clock.elapsed_ms();
+        self.desk.clock(began);
         if self.desk.tick() || self.glass.late() {
             self.draw();
         }
+        // In steps of ten, so that the pump isn't told something new all the time.
+        self.spent = (self.clock.elapsed_ms() - began) as usize / 10 * 10;
     }
 
     pub fn on_foreground(&mut self) {
