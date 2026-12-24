@@ -1,0 +1,587 @@
+//! A universe: its cells, its age, its past, and the choice between two engines.
+//!
+//! The field goes from generation to generation and is good at chaos. The
+//! quadtree leaps, and is good at order. Which of them will be quicker nobody can
+//! tell beforehand, so it is tried: the quadtree gets a small budget, what it
+//! achieved is compared with what the field needs, and the better one goes on.
+//! When the field goes on, the quadtree gets another, larger chance later,
+//! because chaos often leaves order behind.
+
+use crate::field::{Field, Full, Walls};
+use crate::hash::{Hash, Stop};
+use crate::pack::{Bounds, Pack};
+use crate::watch::{Outcome, Watch};
+
+/// Tiles of the field and nodes of the quadtree: 117 and 148 KB, never both at once.
+pub const TILES: usize = 400;
+pub const NODES: usize = 10_000;
+/// Blocks that are handed from one to the other at most.
+const BLOCKS: usize = 3000;
+/// The past may take this much memory.
+const PAST_BYTES: usize = 36 * 1024;
+/// Generations from one snapshot to the next while going step by step.
+const MARK_EVERY: u64 = 64;
+/// What the field needs for a tile and for a generation, in the units the quadtree
+/// counts in: a hundred instructions. Measured in an emulator.
+const TILE_UNITS: u64 = 18;
+const STEP_UNITS: u64 = 20;
+/// A way that costs the field less than this is walked: 50 ms.
+pub const SHORT: u64 = 50_000;
+
+enum Space {
+    Field(Field),
+    Hash(Hash),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    Field,
+    Hash,
+}
+
+/// What came of [`Universe::run`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Went {
+    There,
+    /// Not there yet: call it again.
+    OnTheWay,
+    /// It can't go on: there is no room for what comes next.
+    Stuck,
+}
+
+/// How the two engines did lately.
+#[derive(Clone, Debug, Default)]
+struct Tuner {
+    /// The quadtree may take steps of 2 to this many generations.
+    reach: u8,
+    /// Units left in the present trial or walk, and what the last trial was allowed.
+    left: u64,
+    allowance: u64,
+    /// The field walks until `left` is used up.
+    walking: bool,
+    /// What the present trial has cost and brought.
+    cost: u64,
+    gained: u64,
+    /// Tired in a row at the same step.
+    slow: u32,
+    /// What a generation costs in the field, in units.
+    field: u64,
+    /// The pattern doesn't fit in the quadtree.
+    unfit: bool,
+    /// Nor, or instead, in the field.
+    big: bool,
+}
+
+pub struct Universe {
+    space: Option<Space>,
+    age: u64,
+    /// Generation 0, if it is small enough to keep.
+    start: Option<Pack>,
+    walls: Option<Walls>,
+    /// Snapshots, oldest first.
+    past: Vec<(u64, Pack)>,
+    watch: Watch,
+    tuner: Tuner,
+    /// The engine that did the last work.
+    engine: Engine,
+    /// See [`SHORT`]. Tests make it small to see both engines at work.
+    pub short: u64,
+    /// Counted when it was last asked, for the quadtree.
+    counted: Option<(u64, u64)>,
+}
+
+impl Universe {
+    pub fn new() -> Self {
+        Self {
+            space: None,
+            age: 0,
+            start: Some(Pack::default()),
+            walls: None,
+            past: Vec::new(),
+            watch: Watch::default(),
+            tuner: Tuner::default(),
+            engine: Engine::Field,
+            short: SHORT,
+            counted: None,
+        }
+    }
+
+    /// Generation 0 of something new. False if it is too big: then nothing changed.
+    pub fn begin(&mut self, cells: Pack, walls: Option<Walls>) -> bool {
+        let before = self.space.take();
+        match Self::hold(&cells, walls) {
+            Some(s) => {
+                *self = Self { space: Some(s), start: Some(cells), walls, short: self.short, ..Self::new() };
+                self.look();
+                true
+            }
+            None => {
+                self.space = before;
+                false
+            }
+        }
+    }
+
+    /// Generation 0 of something that only the quadtree can hold.
+    pub fn begin_with(&mut self, h: Hash) {
+        let cells = h.pack(BLOCKS);
+        *self = Self { space: Some(Space::Hash(h)), start: cells, short: self.short, ..Self::new() };
+        self.look();
+    }
+
+    fn hold(p: &Pack, walls: Option<Walls>) -> Option<Space> {
+        if let Ok(mut f) = Field::from_pack(p, TILES) {
+            f.set_walls(walls);
+            return Some(Space::Field(f));
+        }
+        if walls.is_some() {
+            return None;
+        }
+        Hash::from_pack(p, NODES).ok().map(Space::Hash)
+    }
+
+    fn look(&mut self) {
+        let n = self.population();
+        self.watch.see(self.age, n);
+    }
+
+    pub fn age(&self) -> u64 { self.age }
+
+    pub fn walls(&self) -> Option<Walls> { self.walls }
+
+    pub fn engine(&self) -> Engine { self.engine }
+
+    pub fn start(&self) -> Option<&Pack> { self.start.as_ref() }
+
+    pub fn is_empty(&self) -> bool {
+        match &self.space {
+            Some(Space::Field(f)) => f.population() == 0,
+            Some(Space::Hash(h)) => h.is_empty(),
+            None => true,
+        }
+    }
+
+    pub fn population(&mut self) -> u64 {
+        match &self.space {
+            Some(Space::Field(f)) => f.population(),
+            Some(Space::Hash(h)) => {
+                let n = match self.counted {
+                    Some((g, n)) if g == self.age => n,
+                    _ => h.population(),
+                };
+                self.counted = Some((self.age, n));
+                n
+            }
+            None => 0,
+        }
+    }
+
+    pub fn bounds(&self) -> Option<Bounds> {
+        match self.space.as_ref()? {
+            Space::Field(f) => f.bounds(),
+            Space::Hash(h) => h.bounds(),
+        }
+    }
+
+    /// The box around the most of it, without a few that got away.
+    pub fn body(&self) -> Option<Bounds> {
+        match self.space.as_ref()? {
+            Space::Field(f) => f.body(),
+            Space::Hash(h) => h.bounds(),
+        }
+    }
+
+    pub fn get(&self, x: i64, y: i64) -> bool {
+        match &self.space {
+            Some(Space::Field(f)) => f.get(x, y),
+            Some(Space::Hash(h)) => h.get(x, y),
+            None => false,
+        }
+    }
+
+    /// What became of this run, if it is past that point.
+    pub fn outcome(&self) -> Option<Outcome> { self.watch.outcome().filter(|o| self.age >= o.at()) }
+
+    /// Is [`Outcome::at`] the true beginning, or was it only noticed then?
+    pub fn seen_whole(&self) -> bool { self.watch.whole() }
+
+    /// Memory held for cells and the past.
+    pub fn bytes(&self) -> usize {
+        let space = match &self.space {
+            Some(Space::Field(f)) => f.bytes(),
+            Some(Space::Hash(h)) => h.bytes(),
+            None => 0,
+        };
+        space + self.start.as_ref().map_or(0, Pack::bytes) + self.past.iter().map(|p| p.1.bytes()).sum::<usize>()
+    }
+
+    /// All cells, if there are not too many.
+    pub fn pack(&self) -> Option<Pack> {
+        match self.space.as_ref() {
+            Some(Space::Field(f)) => Some(f.pack()),
+            Some(Space::Hash(h)) => h.pack(BLOCKS),
+            None => Some(Pack::default()),
+        }
+    }
+
+    /// See [`Field::each`] and [`Hash::each`].
+    pub fn each_tile(&self, f: impl FnMut(i64, i64, &[u32; 32])) -> bool {
+        if let Some(Space::Field(s)) = &self.space {
+            s.each(f);
+            return true;
+        }
+        self.space.is_none()
+    }
+
+    pub fn each_square(&self, b: &Bounds, coarse: u8, f: &mut impl FnMut(i64, i64, u64)) {
+        if let Some(Space::Hash(h)) = &self.space {
+            h.each(b.x0, b.y0, b.width() as i64, b.height() as i64, coarse, f);
+        }
+    }
+
+    /// The quadtree, for a file.
+    pub fn as_hash<R>(&self, f: impl FnOnce(&Hash) -> R) -> Option<R> {
+        match self.space.as_ref()? {
+            Space::Hash(h) => Some(f(h)),
+            Space::Field(s) => Hash::from_pack(&s.pack(), NODES).ok().map(|h| f(&h)),
+        }
+    }
+
+    // ---- drawing by hand ---------------------------------------------------------
+
+    /// Change one cell. False if there is no room.
+    pub fn set(&mut self, x: i32, y: i32, alive: bool) -> bool {
+        if self.space.is_none() {
+            let mut f = Field::new(TILES);
+            f.set_walls(self.walls);
+            self.space = Some(Space::Field(f));
+        }
+        let ok = self.to_field()
+            && match &mut self.space {
+                Some(Space::Field(f)) => f.set(x, y, alive).is_ok(),
+                _ => false,
+            };
+        self.rewritten();
+        ok
+    }
+
+    /// Put other cells in place of all these. False if they don't fit: then nothing changed.
+    pub fn replace(&mut self, cells: &Pack) -> bool {
+        let before = self.space.take();
+        match Self::hold(cells, self.walls) {
+            Some(s) => {
+                self.space = Some(s);
+                self.rewritten();
+                true
+            }
+            None => {
+                self.space = before;
+                false
+            }
+        }
+    }
+
+    /// Somebody interfered: past and future are no longer known.
+    fn rewritten(&mut self) {
+        self.past.clear();
+        self.watch = Watch::default();
+        self.tuner = Tuner::default();
+        self.counted = None;
+    }
+
+    /// What is there now becomes generation 0.
+    pub fn begin_here(&mut self) {
+        self.age = 0;
+        self.start = self.pack();
+        self.rewritten();
+        self.look();
+    }
+
+    // ---- changing engines -----------------------------------------------------------
+
+    /// False if it is too much for the field.
+    fn to_field(&mut self) -> bool {
+        match self.space.take() {
+            Some(Space::Hash(h)) => {
+                let Some(p) = h.pack(BLOCKS) else {
+                    self.space = Some(Space::Hash(h));
+                    return false;
+                };
+                // Give the memory back first.
+                drop(h);
+                match Field::from_pack(&p, TILES) {
+                    Ok(f) => {
+                        self.space = Some(Space::Field(f));
+                        true
+                    }
+                    Err(Full) => {
+                        self.space = Hash::from_pack(&p, NODES).ok().map(Space::Hash);
+                        false
+                    }
+                }
+            }
+            s => {
+                self.space = s;
+                true
+            }
+        }
+    }
+
+    fn to_hash(&mut self) -> bool {
+        match self.space.take() {
+            Some(Space::Field(f)) => {
+                let p = f.pack();
+                drop(f);
+                match Hash::from_pack(&p, NODES) {
+                    Ok(h) => {
+                        self.space = Some(Space::Hash(h));
+                        true
+                    }
+                    Err(_) => {
+                        self.space = Self::hold(&p, self.walls);
+                        false
+                    }
+                }
+            }
+            s => {
+                let there = s.is_some();
+                self.space = s;
+                there
+            }
+        }
+    }
+
+    // ---- time ------------------------------------------------------------------------
+
+    /// Go on towards generation `to`, for about `units` of a hundred instructions.
+    /// `note` gets the generations that were passed one by one.
+    pub fn run(&mut self, to: u64, units: u32, mut note: impl FnMut(u64, u64)) -> Went {
+        if self.age >= to || self.space.is_none() {
+            self.age = self.age.max(to);
+            return Went::There;
+        }
+        if self.is_empty() {
+            self.age = to;
+            return Went::There;
+        }
+        // Been there: a snapshot saves the way.
+        if let Some(i) = self.past.iter().rposition(|p| p.0 > self.age && p.0 <= to) {
+            if let Some(s) = Self::hold(&self.past[i].1, self.walls) {
+                self.age = self.past[i].0;
+                self.space = Some(s);
+            }
+        }
+        let mut units = units as u64;
+        while self.age < to {
+            if units == 0 {
+                return Went::OnTheWay;
+            }
+            let used = match self.choose(to) {
+                Engine::Field => self.walk(to, units, &mut note),
+                Engine::Hash => self.leap(to, units),
+            };
+            match used {
+                Some(u) => units = units.saturating_sub(u.max(1)),
+                None => return Went::Stuck,
+            }
+        }
+        Went::There
+    }
+
+    fn choose(&mut self, to: u64) -> Engine {
+        if self.walls.is_some() {
+            return Engine::Field;
+        }
+        let far = to - self.age;
+        let t = &mut self.tuner;
+        if t.field == 0 {
+            // Before anything was measured.
+            t.field = match &self.space {
+                Some(Space::Field(f)) => STEP_UNITS + f.population() / 8 * TILE_UNITS,
+                _ => 1000,
+            };
+        }
+        // A short way isn't worth a trial, and the field sees every generation of it.
+        if !t.big && far.saturating_mul(t.field) < self.short {
+            return Engine::Field;
+        }
+        if t.walking && t.left == 0 {
+            (t.walking, t.cost, t.gained) = (false, 0, 0);
+            t.left = t.allowance;
+        }
+        if t.unfit {
+            return Engine::Field;
+        }
+        if t.allowance == 0 {
+            t.allowance = 6000;
+            t.left = t.allowance;
+            t.reach = 3;
+        }
+        if t.walking {
+            return Engine::Field;
+        }
+        Engine::Hash
+    }
+
+    /// The field, step by step. `None` if there is no room and the quadtree has none either.
+    fn walk(&mut self, to: u64, units: u64, note: &mut impl FnMut(u64, u64)) -> Option<u64> {
+        if !self.to_field() {
+            // It has grown too big for the field: the quadtree has to do it.
+            self.tuner.walking = false;
+            self.tuner.big = true;
+            self.tuner.left = self.tuner.left.max(6000);
+            return (!self.tuner.unfit).then_some(1);
+        }
+        let mut used = 0;
+        let from = self.age;
+        while self.age < to && used < units {
+            let Some(Space::Field(f)) = &mut self.space else { break };
+            let before = f.worked;
+            if f.step().is_err() {
+                self.tuner.walking = false;
+                self.tuner.big = true;
+                self.tuner.left = self.tuner.left.max(6000);
+                if self.tuner.unfit || self.walls.is_some() {
+                    return None;
+                }
+                // It may fit there: big, but in good order.
+                return Some(used + 1).filter(|_| self.to_hash());
+            }
+            used += STEP_UNITS + (f.worked - before) * TILE_UNITS;
+            self.age += 1;
+            let n = f.population();
+            self.watch.see(self.age, n);
+            note(self.age, n);
+            if self.age % MARK_EVERY == 0 {
+                self.remember();
+            }
+        }
+        self.engine = Engine::Field;
+        let t = &mut self.tuner;
+        t.left = t.left.saturating_sub(used);
+        t.field = (used / (self.age - from).max(1)).max(1);
+        Some(used)
+    }
+
+    /// One step of the quadtree, or part of one.
+    fn leap(&mut self, to: u64, units: u64) -> Option<u64> {
+        if !self.to_hash() {
+            self.tuner.unfit = true;
+            self.tuner.walking = true;
+            return matches!(self.space, Some(Space::Field(_))).then_some(1);
+        }
+        let far = to - self.age;
+        let t = &mut self.tuner;
+        // Steps that fit, from ages they divide: then more of them are alike.
+        let fits = 63 - far.leading_zeros() as u8;
+        let speed = t.reach.min(fits).min(if self.age == 0 { 63 } else { self.age.trailing_zeros() as u8 }).min(56);
+        let Some(Space::Hash(h)) = &mut self.space else { return None };
+        let before = h.worked;
+        let allowed = units.min(t.left.max(1)).min(u32::MAX as u64) as u32;
+        let r = h.step(speed, allowed);
+        let used = (h.worked - before).max(1);
+        t.cost += used;
+        t.left = t.left.saturating_sub(used);
+        match r {
+            Ok(()) => {
+                self.age += 1 << speed;
+                t.gained += 1 << speed;
+                t.slow = 0;
+                if speed == t.reach {
+                    t.reach += 1;
+                }
+                self.engine = Engine::Hash;
+            }
+            Err(Stop::Tired) => t.slow += 1,
+            Err(Stop::Full) if speed > 0 => (t.reach, t.slow) = (speed - 1, 0),
+            Err(Stop::Full) => {
+                // Not even one generation: only the field can go on.
+                t.unfit = true;
+                t.walking = true;
+                return self.to_field().then_some(used);
+            }
+            Err(Stop::Edge) => return None,
+        }
+        if t.slow > 60 {
+            // This step may never end: collecting throws away what it needs.
+            (t.reach, t.slow) = (speed.saturating_sub(1), 0);
+        }
+        if t.left == 0 {
+            // Was it worth it?
+            let better = t.gained > 0 && t.cost / t.gained < t.field;
+            t.allowance = (t.allowance * 2).min(4_000_000);
+            t.left = t.allowance;
+            if better || !self.fits_field() {
+                (self.tuner.cost, self.tuner.gained) = (0, 0);
+            } else {
+                self.tuner.walking = true;
+                self.tuner.left = self.tuner.allowance * 2;
+                self.tuner.reach = 3;
+            }
+        }
+        if r.is_ok() && speed >= 6 {
+            self.remember();
+        }
+        Some(used)
+    }
+
+    fn fits_field(&self) -> bool {
+        match &self.space {
+            Some(Space::Hash(h)) => h.pack(BLOCKS).is_some(),
+            _ => true,
+        }
+    }
+
+    /// Keep a snapshot of now.
+    fn remember(&mut self) {
+        if self.past.iter().any(|p| p.0 == self.age) {
+            return;
+        }
+        let p = match &self.space {
+            Some(Space::Field(f)) => f.pack(),
+            Some(Space::Hash(h)) => match h.pack(500) {
+                Some(p) => p,
+                None => return,
+            },
+            None => return,
+        };
+        if p.bytes() > PAST_BYTES / 4 {
+            return;
+        }
+        let i = self.past.partition_point(|q| q.0 < self.age);
+        self.past.insert(i, (self.age, p));
+        // Too much: forget where they are closest together, for how long ago it was.
+        while self.past.iter().map(|p| p.1.bytes()).sum::<usize>() > PAST_BYTES {
+            let last = self.past.last().map_or(0, |p| p.0);
+            let worth = |i: usize| {
+                let before = if i == 0 { 0 } else { self.past[i - 1].0 };
+                let gap = self.past[i + 1].0 - before;
+                (gap as u128) * 1000 / (last - self.past[i].0 + MARK_EVERY) as u128
+            };
+            let Some(i) = (0..self.past.len().saturating_sub(1)).min_by_key(|&i| worth(i)) else { break };
+            self.past.remove(i);
+        }
+    }
+
+    /// Go back to the last snapshot before generation `to`. [`run`](Self::run) does the
+    /// rest of the way. False if there is none.
+    pub fn back(&mut self, to: u64) -> bool {
+        if to >= self.age {
+            return true;
+        }
+        let i = self.past.partition_point(|p| p.0 <= to);
+        let (age, p) = match (i, &self.start) {
+            (1.., _) => (self.past[i - 1].0, &self.past[i - 1].1),
+            (_, Some(p)) => (0, p),
+            _ => return false,
+        };
+        let Some(s) = Self::hold(p, self.walls) else { return false };
+        (self.space, self.age, self.counted) = (Some(s), age, None);
+        self.tuner = Tuner::default();
+        true
+    }
+}
+
+impl Default for Universe {
+    fn default() -> Self { Self::new() }
+}

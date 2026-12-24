@@ -1,0 +1,149 @@
+//! The universe as a whole: both engines, whichever it takes, the way back, the end of a run.
+mod common;
+use common::*;
+use life_core::field::Walls;
+use life_core::pack::Pack;
+use life_core::universe::{Engine, Universe, Went};
+use life_core::watch::Outcome;
+
+fn p(cells: &[(i32, i32)]) -> Pack { Pack::from_cells(cells.iter().copied()) }
+const R: [(i32, i32); 5] = [(1, 0), (2, 0), (0, 1), (1, 1), (1, 2)];
+const ACORN: [(i32, i32); 7] = [(1, 0), (3, 1), (0, 2), (1, 2), (4, 2), (5, 2), (6, 2)];
+
+fn go(u: &mut Universe, to: u64, units: u32) -> u32 {
+    let mut n = 1;
+    loop {
+        match u.run(to, units, |_, _| ()) {
+            Went::There => return n,
+            Went::OnTheWay => n += 1,
+            Went::Stuck => panic!("stuck at {}", u.age()),
+        }
+        assert!(n < 2_000_000, "at {} of {to}", u.age());
+    }
+}
+
+/// Leaps of random length by slices of random size, and back, against the plain stepper.
+fn agrees(part: u64) {
+    let mut d = Dice(seed(100 + part));
+    let mut leapt = 0;
+    for round in 0..60 {
+        let mut all = vec![d.board()];
+        let mut u = Universe::new();
+        assert!(u.begin(p(&all[0].iter().copied().collect::<Vec<_>>()), None));
+        u.short = d.roll(3) as u64 * 1500;
+        for _ in 0..8 {
+            let to = if d.roll(3) == 0 { d.roll(u.age() as u32 + 1) as u64 } else { u.age() + d.roll(400) as u64 };
+            if to < u.age() {
+                assert!(u.back(to));
+            }
+            go(&mut u, to, 100 + d.roll(9000));
+            leapt += (u.engine() == Engine::Hash) as u32;
+            while all.len() <= to as usize {
+                let next = plain(all.last().unwrap());
+                all.push(next);
+            }
+            assert_eq!(cells(&u.pack().unwrap()), all[to as usize], "part {part} round {round} generation {to}");
+            assert_eq!((u.age(), u.population()), (to, all[to as usize].len() as u64));
+        }
+    }
+    println!("ROUTES part {part}: {leapt} of 480 ended in the quadtree");
+    assert!(leapt > 20);
+}
+#[test]
+fn agrees_1() { agrees(1) }
+#[test]
+fn agrees_2() { agrees(2) }
+#[test]
+fn agrees_3() { agrees(3) }
+
+#[test]
+fn famous_ends_are_found() {
+    for (cells, at, left) in [(&R[..], 1103, 116), (&ACORN[..], 5206, 633)] {
+        let mut u = Universe::new();
+        u.begin(p(cells), None);
+        while u.outcome().is_none() {
+            let to = u.age() + 1;
+            go(&mut u, to, u32::MAX);
+        }
+        println!("ENDS {:?} bytes {}", u.outcome(), u.bytes());
+        assert_eq!(u.outcome().unwrap().lasted(), Some(at));
+        assert_eq!(u.population(), left);
+        // Going back it isn't known yet; coming again it is the same.
+        let o = u.outcome();
+        assert!(u.back(at - 500));
+        go(&mut u, at - 500, 5000);
+        assert_eq!((u.age(), u.outcome()), (at - 500, None));
+        go(&mut u, at + 100, 5000);
+        assert_eq!(u.outcome(), o);
+    }
+}
+
+/// Chaos that settles, and guns: far ahead in one go, by either engine or both.
+#[test]
+fn all_roads_lead_to_the_same_universe() {
+    let mut d = Dice(seed(40));
+    for round in 0..12 {
+        let c: Vec<_> = match round {
+            0 => ACORN.to_vec(),
+            1 => R.to_vec(),
+            _ => d.board().into_iter().collect(),
+        };
+        let to = 6000 + d.roll(9000) as u64;
+        let mut f = life_core::field::Field::from_pack(&p(&c), 4000).unwrap();
+        (0..to).for_each(|_| f.step().unwrap());
+        let mut ways = Vec::new();
+        for (short, units) in [(0, 3000), (0, 50_000), (u64::MAX, 50_000), (50_000, 50_000)] {
+            let mut u = Universe::new();
+            u.short = short;
+            u.begin(p(&c), None);
+            let slices = go(&mut u, to, units);
+            ways.push((slices, u.engine()));
+            assert_eq!(u.population(), f.population(), "round {round}");
+            assert!(u.pack().unwrap() == f.pack(), "round {round}");
+        }
+        println!("WAYS to {to}: {ways:?}");
+    }
+}
+
+#[test]
+fn walls_and_going_back() {
+    let mut d = Dice(seed(9));
+    for round in 0..30 {
+        let w = Walls { w: 84, h: 104, wrap: d.roll(2) == 0 };
+        let mut c: Cells = (0..84 * 104).filter(|_| d.roll(4) == 0).map(|i| (i % 84, i / 84)).collect();
+        let mut u = Universe::new();
+        u.begin(Pack::from_cells(c.iter().copied()), Some(w));
+        let mut at_100 = Cells::new();
+        for g in 0..160 {
+            if g == 100 {
+                at_100 = c.clone();
+            }
+            c = walled(&c, 84, 104, w.wrap);
+        }
+        go(&mut u, 160, 3000);
+        assert_eq!(cells(&u.pack().unwrap()), c, "round {round}");
+        assert!(u.back(100));
+        go(&mut u, 100, 3000);
+        assert_eq!(cells(&u.pack().unwrap()), at_100);
+    }
+}
+
+#[test]
+fn ends_are_told_apart() {
+    let end = |c: &[(i32, i32)], walls| {
+        let mut u = Universe::new();
+        u.begin(p(c), walls);
+        for g in 1..3000 {
+            go(&mut u, g, u32::MAX);
+        }
+        u.outcome()
+    };
+    assert_eq!(end(&[(0, 0), (1, 0)], None), Some(Outcome::Died { at: 1 }));
+    assert_eq!(end(&[(0, 0), (1, 0), (0, 1), (1, 1)], None), Some(Outcome::Settled { at: 0, period: 1 }));
+    // A pre-block needs one generation.
+    assert_eq!(end(&[(0, 0), (1, 0), (0, 1)], None), Some(Outcome::Settled { at: 1, period: 1 }));
+    // A blinker always has three cells: the count knows no more.
+    assert_eq!(end(&[(0, 0), (1, 0), (2, 0)], None), Some(Outcome::Settled { at: 0, period: 1 }));
+    let toadlike = [(0, 0), (1, 0), (0, 1), (3, 2), (2, 3), (3, 3)];
+    assert_eq!(end(&toadlike, None), Some(Outcome::Settled { at: 0, period: 2 }));
+}

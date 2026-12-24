@@ -1,0 +1,285 @@
+//! Every page, drawn into a one-bit picture: dark on light, and turned round at
+//! night.
+
+use crate::best::CHALLENGE_CELLS;
+use crate::desk::{Desk, Page, Shelf, SKY};
+use crate::patterns::PATTERNS;
+use crate::picture::{area, Area, Face, Ink, Picture};
+use crate::pulse;
+use crate::say::{commas, short};
+use crate::starts::Start;
+use crate::view::{self, Style};
+
+pub const WIDE: i32 = 336;
+const LEFT: i32 = 8;
+const RIGHT: i32 = WIDE - 8;
+
+/// Draw the page that is open.
+pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
+    if d.page == Page::Keys {
+        p.clear();
+        keys(p);
+        if d.night {
+            turn(p, 0);
+        }
+        return;
+    }
+    let style = Style { night: d.night, trail: d.trailing && d.page != Page::Draw, grid: d.page == Page::Draw };
+    view::draw(p, &d.universe, &d.eye, SKY, style, &mut d.trail);
+    let (w, h) = p.size();
+    p.fill(area(0, SKY, w, h - SKY), Ink::Light);
+    p.fill(area(0, SKY, w, 1), Ink::Dark);
+    if d.page == Page::Draw {
+        cursor(p, d);
+    }
+    ruler(p, d);
+    match d.page {
+        Page::Show => show(d, p),
+        Page::Run => run(d, p),
+        _ => editor(d, p),
+    }
+    if d.night {
+        turn(p, SKY);
+    }
+}
+
+/// Dark becomes light from row `y` on.
+fn turn(p: &mut Picture, y: i32) {
+    let (w, h) = p.size();
+    p.fill(area(0, y, w, h - y), Ink::Flip);
+}
+
+/// A word on the sky, with some room around it.
+fn on_sky(p: &mut Picture, x: i32, y: i32, face: Face, night: bool, text: &str) {
+    let (sky, ink) = if night { (Ink::Dark, Ink::Light) } else { (Ink::Light, Ink::Dark) };
+    p.fill(area(x - 4, y - 4, Picture::width(text, face) + 8, face.height() + 5), sky);
+    p.text(x, y, face, ink, text);
+}
+
+/// A ruler, as on a map: how far is it across there?
+fn ruler<S: Shelf>(p: &mut Picture, d: &Desk<S>) {
+    let (dots, c) = (d.eye.dots() as u64, d.eye.coarse());
+    // The longest round number that fits.
+    let long = |n: u64| (n >> c).saturating_mul(dots) + ((n & ((1 << c) - 1)) * dots >> c);
+    let mut best = (1u64, long(1));
+    let mut ten = 1u64;
+    'all: loop {
+        for k in [1, 2, 5] {
+            let n = ten.saturating_mul(k);
+            if long(n) > 96 {
+                break 'all;
+            }
+            best = (n, long(n));
+        }
+        ten = ten.saturating_mul(10);
+    }
+    let wide = best.1.max(1) as i32;
+    let text = match best.0 {
+        1 => "1 cell".into(),
+        n => format!("{} cells", short(n)),
+    };
+    let (sky, ink) = if d.night { (Ink::Dark, Ink::Light) } else { (Ink::Light, Ink::Dark) };
+    let y = SKY - 9;
+    let full = wide + 6 + Picture::width(&text, Face::Small);
+    p.fill(area(LEFT - 4, y - 8, full + 8, 15), sky);
+    p.fill(area(LEFT, y, wide, 1), ink);
+    for x in [LEFT, LEFT + wide - 1] {
+        p.fill(area(x, y - 3, 1, 7), ink);
+    }
+    p.text(LEFT + wide + 6, y - 5, Face::Small, ink, &text);
+}
+
+/// The lines of small print at the bottom.
+fn hints(p: &mut Picture, a: &str, b: &str) {
+    p.text(LEFT, SKY + 65, Face::Small, Ink::Dark, a);
+    p.text(LEFT, SKY + 78, Face::Small, Ink::Dark, b);
+}
+
+/// A number that fits: with commas, or in words.
+fn number(p: &mut Picture, x: i32, y: i32, room: i32, n: u64) {
+    let s = commas(n);
+    if Picture::width(&s, Face::Big) <= room {
+        p.text(x, y, Face::Big, Ink::Dark, &s);
+    } else {
+        let s = if Picture::width(&s, Face::Bold) <= room { s } else { short(n) };
+        p.text(x, y + 4, Face::Bold, Ink::Dark, &s);
+    }
+}
+
+fn counters<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
+    let y = SKY + 8;
+    p.text(LEFT, y, Face::Small, Ink::Dark, "generation");
+    number(p, LEFT, y + 13, 112, d.universe.age());
+    p.text(128, y, Face::Small, Ink::Dark, "alive");
+    let n = d.universe.population();
+    number(p, 128, y + 13, 88, n);
+    let (x0, full) = (RIGHT - pulse::WIDE as i32, 34);
+    for x in 0..pulse::WIDE {
+        if let Some(h @ 1..) = d.pulse.column(x, full) {
+            p.fill(area(x0 + x as i32, y + (full - h) as i32 - 1, 1, h as i32), Ink::Dark);
+        }
+    }
+    p.fill(area(x0, y + 34, pulse::WIDE as i32, 1), Ink::Dark);
+}
+
+fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
+    counters(d, p);
+    let y = SKY + 50;
+    let news = match (&d.say, d.universe.outcome()) {
+        (Some((s, _)), _) => s.clone(),
+        _ if d.stuck => "It has grown too big for the memory here.".into(),
+        _ if d.goal.is_some() && d.paused => {
+            let (from, to) = (d.from, d.goal.unwrap_or(0));
+            if to < from { format!("Going back to {} ...", commas(to)) } else { format!("Going on to {} ...", commas(to)) }
+        }
+        (_, Some(o)) if d.universe.seen_whole() => o.text(),
+        _ if d.universe.is_empty() => "Nobody here. Press E to draw.".into(),
+        _ => format!("{}: {}", d.start.name(), d.start.about()),
+    };
+    let mut x = LEFT;
+    if d.record && d.universe.outcome().is_some() && d.say.is_none() {
+        star(p, x, y - 1);
+        x = p.text(x + 15, y, Face::Bold, Ink::Dark, "Record! ");
+    }
+    p.text(x, y, Face::Bold, Ink::Dark, &news);
+    if d.paused {
+        hints(p, "Space go   , . one back, one on   < > a hundred", "Z X closer, farther   E draw   R again   ? all keys");
+    } else {
+        let (n, ms) = d.rate();
+        let a = format!("Space stop   1 to 9 speed, now {} a second", commas(n * 1000 / ms as u64));
+        hints(p, &a, "Z X closer, farther   arrows look around   ? all keys");
+    }
+}
+
+fn star(p: &mut Picture, x: i32, y: i32) {
+    const ROWS: [u32; 11] = [0x020, 0x020, 0x070, 0x070, 0x7ff, 0x3fe, 0x1fc, 0x0f8, 0x1dc, 0x18c, 0x306];
+    ROWS.into_iter().enumerate().for_each(|(i, r)| p.bits_at(x, y + i as i32 - 1, r, Ink::Dark));
+}
+
+/// The opening page.
+fn show<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
+    let blank = d.start_is_blank();
+    let (name, about) = match &d.start {
+        Start::Drawing(..) if blank => ("Draw your own", "A few cells are enough to start something.".to_string()),
+        Start::Drawing(..) if d.best.drawing > 0 => {
+            ("Your drawing", format!("Best with {CHALLENGE_CELLS} cells or fewer: {} generations.", commas(d.best.drawing as u64)))
+        }
+        Start::Snowflake if d.today.is_some() => ("Snowflake", "Today's, the same for everybody.".into()),
+        Start::Soup if d.best.random > 0 => ("Random soup", format!("The longest went on for {} generations.", commas(d.best.random as u64))),
+        s => (s.name(), format!("{}.", s.about())),
+    };
+    let mid = WIDE / 2;
+    p.middle(mid, SKY + 9, Face::Big, Ink::Dark, name);
+    p.middle(mid, SKY + 31, Face::Small, Ink::Dark, &about);
+    // An arrow at each side, and where in the round this one is.
+    for k in 0..8 {
+        for x in [10 + k, WIDE - 11 - k] {
+            p.fill(area(x, SKY + 17 - k, 1, 2 * k + 1), Ink::Dark);
+        }
+    }
+    let n = Desk::<S>::entries() as i32;
+    for i in 0..n {
+        let (x, y) = (mid - n * 5 + i * 10 + 5, SKY + 50);
+        if i == d.choice as i32 { p.disc(x, y, 3, Ink::Dark) } else { p.fill(area(x, y, 2, 2), Ink::Dark) }
+    }
+    let a = if blank { "Enter draw" } else { "Enter watch it closely" };
+    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw"), "N night or day   ? all keys   Backspace leave");
+    // The film has captions.
+    if d.start == Start::Film {
+        let age = d.universe.age();
+        let text = match d.shown {
+            ..=11 => "Five cells.".into(),
+            12..=22 => "Two or three neighbors: a cell lives on.".into(),
+            23..=35 => "Three around an empty place: one is born.".into(),
+            36..=70 => "That is the whole rule.".into(),
+            _ if d.universe.outcome().is_some() => format!("{} generations, from five cells.", commas(age)),
+            _ => "Nobody steers it.".into(),
+        };
+        on_sky(p, LEFT + 4, 12, Face::Bold, d.night, &text);
+    } else if !blank {
+        let text = format!("generation {}", commas(d.universe.age()));
+        on_sky(p, LEFT + 4, 12, Face::Small, d.night, &text);
+    }
+}
+
+/// The page for drawing: what will happen to the cell under the cursor.
+fn editor<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
+    let (x, y) = d.cursor;
+    let (alive, n) = (d.universe.get(x as i64, y as i64), d.neighbors(x, y));
+    let fate = match (alive, n) {
+        (true, 2 | 3) => "lives on",
+        (true, _) => "will die",
+        (false, 3) => "will be born",
+        _ => "stays empty",
+    };
+    let count = d.universe.population();
+    p.text(LEFT, SKY + 8, Face::Big, Ink::Dark, &commas(count));
+    let x = LEFT + Picture::width(&commas(count), Face::Big) + 8;
+    p.text(x, SKY + 14, Face::Bold, Ink::Dark, if count == 1 { "cell" } else { "cells" });
+    p.right(RIGHT, SKY + 8, Face::Small, Ink::Dark, &format!("{n} neighbor{}", if n == 1 { "" } else { "s" }));
+    p.right(RIGHT, SKY + 20, Face::Bold, Ink::Dark, &format!("This one {fate}."));
+    let line = match (&d.say, d.dropped) {
+        (Some((s, _)), _) => s.clone(),
+        (None, Some(i)) => format!("{}: {}", PATTERNS[i].name, PATTERNS[i].about),
+        (None, None) if d.best.drawing > 0 => {
+            format!("Best with {CHALLENGE_CELLS} cells or fewer: {} generations, {} cells", commas(d.best.drawing as u64), d.best.cells)
+        }
+        _ => format!("Try this: {CHALLENGE_CELLS} cells or fewer that go on longest"),
+    };
+    p.text(LEFT, SKY + 40, Face::Small, Ink::Dark, &line);
+    hints(p, "Enter cell   arrows move   1 to 9, 0 drop a pattern", "F1 run   U undo   C clear   Z X closer, farther   ? keys");
+}
+
+/// A frame around the cell, light and dark, so that it shows on anything.
+fn cursor<S: Shelf>(p: &mut Picture, d: &Desk<S>) {
+    let Some(a) = d.eye.place(WIDE, SKY, d.cursor.0 as i64, d.cursor.1 as i64) else { return };
+    let (sky, ink) = if d.night { (Ink::Dark, Ink::Light) } else { (Ink::Light, Ink::Dark) };
+    let ring = |p: &mut Picture, by: i32, thick: i32, ink: Ink| {
+        let b = Area { x0: a.x0 - by, y0: a.y0 - by, x1: a.x1 + by, y1: (a.y1 + by).min(SKY) };
+        p.frame(b, thick, ink);
+    };
+    ring(p, 4, 1, sky);
+    ring(p, 3, 2, ink);
+    ring(p, 1, 1, sky);
+}
+
+const KEYS: [(&str, &[(&str, &str)]); 4] = [
+    ("Time", &[
+        ("Space", "stop and go"),
+        ("1 to 9", "how fast"),
+        (", .", "one generation back, one on"),
+        ("< >", "a hundred back, a hundred on"),
+        ("R", "again from the beginning"),
+    ]),
+    ("Camera", &[
+        ("Z X", "closer, farther"),
+        ("arrows", "look around"),
+        ("F", "see everything, and stay with it"),
+        ("T", "dots where something once lived"),
+        ("N", "night or day"),
+    ]),
+    ("World", &[("W", "no edges, edges that touch, walls"), ("E", "draw"), ("Backspace", "back")]),
+    ("While drawing", &[
+        ("Enter", "put a cell, or take it away"),
+        ("1 to 9, 0", "drop a pattern"),
+        ("U C", "undo, clear"),
+        ("F1", "run it"),
+    ]),
+];
+
+fn keys(p: &mut Picture) {
+    p.text(LEFT, 12, Face::Big, Ink::Dark, "Keys");
+    p.fill(area(0, 36, WIDE, 1), Ink::Dark);
+    let mut y = 48;
+    for (title, keys) in KEYS {
+        p.text(LEFT, y, Face::Bold, Ink::Dark, title);
+        y += 18;
+        for (k, what) in keys {
+            p.text(LEFT + 8, y, Face::Bold, Ink::Dark, k);
+            p.text(LEFT + 88, y, Face::Small, Ink::Dark, what);
+            y += 16;
+        }
+        y += 10;
+    }
+    p.text(LEFT, p.size().1 - 16, Face::Small, Ink::Dark, "Any key goes back.");
+}

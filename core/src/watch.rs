@@ -1,106 +1,111 @@
-//! Notices when a board has run its course: everything died, or the board is
-//! back in a state it was in up to [`Watch::MEMORY`] generations ago and will
-//! now repeat for ever. Each board is reduced to a 64-bit fingerprint that the
-//! engine updates from the changed words, so watching costs almost nothing.
+//! Notices when a universe has run its course, from the number of its cells
+//! alone. That number coming round again and again means that nothing new
+//! happens, even while gliders fly on for ever; if it grows by the same amount
+//! every round, something is being made.
 
-/// How a run ended.
+/// Longest round it looks for.
+pub const ROUND: usize = 60;
+/// Generations a round has to hold before it is believed.
+const SURE: u32 = 240;
+const PAST: usize = 64;
+
+/// What became of a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
-    /// No live cells since generation `at`.
-    Died { at: u32 },
-    /// From generation `at` the board repeats every `period` generations
-    /// (1 = nothing moves any more).
-    Settled { at: u32, period: u32 },
+    /// Nobody left since generation `at`.
+    Died { at: u64 },
+    /// Since generation `at` the count repeats every `period` generations.
+    Settled { at: u64, period: u32 },
+    /// Since generation `at` there are `by` more cells every `period` generations.
+    Grows { at: u64, period: u32, by: u32 },
 }
 
 impl Outcome {
-    /// Generations the run lasted.
-    pub fn lasted(self) -> u32 {
+    /// Generations the run lasted, if it came to an end.
+    pub fn lasted(self) -> Option<u64> {
         match self {
-            Outcome::Died { at } | Outcome::Settled { at, .. } => at,
+            Outcome::Died { at } | Outcome::Settled { at, .. } => Some(at),
+            Outcome::Grows { .. } => None,
         }
     }
 
-    /// One line for the player.
+    pub fn at(self) -> u64 {
+        match self {
+            Outcome::Died { at } | Outcome::Settled { at, .. } | Outcome::Grows { at, .. } => at,
+        }
+    }
+
+    /// One line for the screen.
     pub fn text(self) -> String {
         match self {
-            Outcome::Died { at } => format!("Everything died at generation {at}."),
-            Outcome::Settled { at, period: 1 } => format!("Still since generation {at}: nothing moves now."),
-            Outcome::Settled { at: 0, period } => format!("Repeats every {period} generations, for ever."),
-            Outcome::Settled { at, period } => format!("Settled at generation {at}, repeats every {period}."),
+            Outcome::Died { at } => format!("All gone at generation {at}."),
+            Outcome::Settled { at: 0, period: 1 } => "The count stays the same for ever.".into(),
+            Outcome::Settled { at, period: 1 } => format!("Settled at {at}. The count stays the same."),
+            Outcome::Settled { at: 0, period } => format!("The same again every {period} generations."),
+            Outcome::Settled { at, period } => format!("Settled at {at}. The count repeats every {period}."),
+            Outcome::Grows { period, by, .. } => format!("Never ends: {by} more cells every {period} generations."),
         }
     }
 }
 
-/// Fingerprint of the live cells and the recent past.
-#[derive(Default)]
 pub struct Watch {
-    print: u64,
-    /// Ring of the last fingerprints; `past[(n - 1) % MEMORY]` is the newest.
-    past: Vec<u64>,
-    n: usize,
+    /// The last populations; generation `g` is at `g % PAST`.
+    past: [u32; PAST],
+    /// For each round of 1 and more: generations it has held, and by how much the count grew.
+    held: [(u32, i32); ROUND],
+    /// The generation expected next, and how many have been seen in a row.
+    next: u64,
+    seen: u32,
+    /// Was it watched from generation 0?
+    whole: bool,
     outcome: Option<Outcome>,
 }
 
-impl Watch {
-    /// Longest period recognised.
-    pub const MEMORY: usize = 64;
-
-    pub fn outcome(&self) -> Option<Outcome> { self.outcome }
-
-    /// Word `i` of the board went from `old` to `new`.
-    pub fn change(&mut self, i: usize, old: u32, new: u32) {
-        let by = (new as u64).wrapping_sub(old as u64);
-        self.print = self.print.wrapping_add(by.wrapping_mul(mix(i as u64 + 1) | 1));
-    }
-
-    /// The board or its rules were changed by hand: the past no longer counts.
-    pub fn forget(&mut self) {
-        self.past.clear();
-        self.n = 0;
-        self.outcome = None;
-    }
-
-    /// The board was emptied.
-    pub fn clear(&mut self) {
-        self.print = 0;
-        self.forget();
-    }
-
-    /// Call before the flips of a step, so the starting board is remembered.
-    pub fn before_step(&mut self) {
-        if self.n == 0 {
-            self.remember();
-        }
-    }
-
-    /// Call after the flips of a step.
-    pub fn after_step(&mut self, generation: u32, population: u32) {
-        if self.outcome.is_none() {
-            if population == 0 {
-                self.outcome = Some(Outcome::Died { at: generation });
-            } else if let Some(p) = (1..=self.past.len()).find(|&p| self.past[(self.n - p) % Self::MEMORY] == self.print) {
-                self.outcome = Some(Outcome::Settled { at: generation - p as u32, period: p as u32 });
-            }
-        }
-        self.remember();
-    }
-
-    fn remember(&mut self) {
-        let slot = self.n % Self::MEMORY;
-        if slot < self.past.len() {
-            self.past[slot] = self.print;
-        } else {
-            self.past.push(self.print);
-        }
-        self.n += 1;
-    }
+impl Default for Watch {
+    fn default() -> Self { Self { past: [0; PAST], held: [(0, 0); ROUND], next: 0, seen: 0, whole: true, outcome: None } }
 }
 
-/// SplitMix64's finaliser: a well-spread value per word index.
-fn mix(i: u64) -> u64 {
-    let z = i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    let z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
+impl Watch {
+    pub fn outcome(&self) -> Option<Outcome> { self.outcome }
+
+    /// Every generation's population, in order. After a gap it starts again.
+    pub fn see(&mut self, generation: u64, population: u64) {
+        if self.outcome.is_some() && generation != self.next {
+            return; // going over it again
+        }
+        let now = population.min(u32::MAX as u64) as u32;
+        if generation != self.next || self.seen == 0 {
+            *self = Self { whole: generation == 0, outcome: self.outcome, ..Self::default() };
+        }
+        for (i, h) in self.held.iter_mut().enumerate().take(self.seen as usize) {
+            let grew = now.wrapping_sub(self.past[(generation as usize).wrapping_sub(i + 1) % PAST]) as i32;
+            *h = if h.0 > 0 && h.1 == grew { (h.0 + 1, grew) } else { (1, grew) };
+        }
+        self.past[generation as usize % PAST] = now;
+        self.seen = self.seen.saturating_add(1);
+        self.next = generation + 1;
+        if now == 0 {
+            self.outcome.get_or_insert(Outcome::Died { at: generation });
+            return;
+        }
+        // Something came after all: two gliders far apart can take their time to meet.
+        if let Some(Outcome::Settled { period, .. } | Outcome::Grows { period, .. }) = self.outcome {
+            if self.held[period as usize - 1].0 == 1 && self.seen > ROUND as u32 {
+                self.outcome = None;
+            }
+        }
+        if self.outcome.is_none() {
+            let round = (0..ROUND).find(|&i| self.held[i].0 >= SURE.max(4 * (i as u32 + 1)) && self.held[i].1 >= 0);
+            if let Some(i) = round {
+                let (n, by) = self.held[i];
+                let period = i as u32 + 1;
+                let at = (generation + 1).saturating_sub(n as u64 + period as u64);
+                // If the beginning was missed it may have been so for longer.
+                self.outcome = Some(if by == 0 { Outcome::Settled { at, period } } else { Outcome::Grows { at, period, by: by as u32 } });
+            }
+        }
+    }
+
+    /// Whether [`Outcome::at`] is the true beginning.
+    pub fn whole(&self) -> bool { self.whole }
 }
