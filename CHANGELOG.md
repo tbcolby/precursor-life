@@ -8,6 +8,9 @@
 - **A new opening film.** Watch it to the end. Then press Enter: it is all really there, and you can go anywhere in it.
 - The chart tells billions apart.
 - Messages go away with the next key.
+- Up to ten new pictures a second, which is the pace the fast speeds ask for. Before, the time a picture took came on top of that. When most of the screen changes at once, as in one part of the film, it is about one a second: that is the limit against flashing at work.
+- Measured in an emulator of the device at one instruction a cycle (the real one will be slower): the gun leaps a million generations in 1.3 seconds and then a hundred billion in 1.8.
+- Memory, screens included: up to 275 KB for everything that comes with the app. 0.2 needed 133: the rest is room for the leaps.
 
 ## 0.2.0: No edges
 
