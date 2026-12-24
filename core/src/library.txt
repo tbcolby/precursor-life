@@ -63,25 +63,25 @@ Pinwheel|osc 4||Turns between four blocks.|6b2o$6b2o2$4b4o$2obo4bo$2obo2bobo$3bo
 Octagon IV|osc 4||A large ring with a block on every side.|7b2o$7b2o2$6b4o$5bo4bo$4bo6bo$3bo8bo$2obo8bob2o$2obo8bob2o$3bo8bo$4bo6bo$5bo4bo$6b4o2$7b2o$7b2o!
 Octagon 2|osc 5||Opens and closes like a flower.|3b2o$2bo2bo$bo4bo$o6bo$o6bo$bo4bo$2bo2bo$3b2o!
 Fumarole|osc 5||Smoke comes out of the top, again and again.|3b2o$bo4bo$bo4bo$bo4bo$2bo2bo$obo2bobo$2o4b2o!
-Found here, period 5|osc 5||Turned up in a search for this app. It may have a name.|b2o8b2o$o2bo6bo2bo$obo8bobo$bo3bo2bo3bo$5bo2bo$3b2ob2ob2o$5bo2bo$5bo2bo$3b2ob2ob2o$5bo2bo$bo3bo2bo3bo$obo8bobo$o2bo6bo2bo$b2o8b2o!
+Found here, period 5|osc 5||An octagon 2 among four loaves.|b2o8b2o$o2bo6bo2bo$obo8bobo$bo3bo2bo3bo$5bo2bo$3b2ob2ob2o$5bo2bo$5bo2bo$3b2ob2ob2o$5bo2bo$bo3bo2bo3bo$obo8bobo$o2bo6bo2bo$b2o8b2o!
 Unix|osc 6||A spark runs along it, beside a block.|b2o$b2o2$bo$obo$o2bo2b2o$4bob2o$2b2o!
 A for all|osc 6||Two halves that hand a spark across.|4b2o$3bo2bo$3b4o$bobo2bobo$o8bo$o8bo$bobo2bobo$3b4o$3bo2bo$4b2o!
 Rats|osc 6||They run around inside and never get out.|5b2o$6bo$4bo$2obob4o$2obo5bobo$3bo2b3ob2o$3bo4bo$4b3obo$7bo$6bo$6b2o!
-Three blinkers and a pulsar|osc 6||Beats in three and in two: together in six.|2b3o3b3o2$o4bobo4bo$o4bobo4bo$o4bobo4bo$2b3o3b3o2$2b3o3b3o$o4bobo4bo$o4bobo4bo$o4bobo4bo2$2b3o3b3o4$3b3ob3o!
+Two blinkers and a pulsar|osc 6||Beats in three and in two: together in six.|2b3o3b3o2$o4bobo4bo$o4bobo4bo$o4bobo4bo$2b3o3b3o2$2b3o3b3o$o4bobo4bo$o4bobo4bo$o4bobo4bo2$2b3o3b3o4$3b3ob3o!
 Found here, period 6|osc 6||Turned up in a search for this app. It may have a name.|5b3o2$ob2o2b2o$obo4bo$o$9bo$2bo4bobo$2b2o2b2obo2$2b3o!
 Burloaferimeter|osc 7||Seven generations, and a loaf shape in between.|4b2o$5bo$4bo$3bob3o$3bobo2bo$2obo3bobo$2obobo2bo$4b4o2$4b2o$4b2o!
 Figure eight|osc 8||Two squares that melt into an eight.|3o$3o$3o$3b3o$3b3o$3b3o!
 Kok's galaxy|osc 8|Jan Kok, 1971|Turns like a galaxy, all four arms at once.|6ob2o$6ob2o$7b2o$2o5b2o$2o5b2o$2o5b2o$2o$2ob6o$2ob6o!
 Blocker|osc 8||A spark in a corner, held by one block.|6bobo$5bo$2o2bo4bo$2obo2bob2o$4b2o!
 Worker bee|osc 9||Six cells swing between four hooks.|2o12b2o$bo12bo$bobo8bobo$2b2o8b2o2$5b6o2$2b2o8b2o$bobo8bobo$bo12bo$2o12b2o!
-Found here, period 10|osc 10||Turned up in a search for this app. It may have a name.|2b3o4b3o2$o12bo$o4bo2bo4bo$o4bo2bo4bo$3b2ob2ob2o$5bo2bo$5bo2bo$3b2ob2ob2o$o4bo2bo4bo$o4bo2bo4bo$o12bo2$2b3o4b3o!
-Another of period 10|osc 10||Four blocks and more around the same middle.|2b2o6b2o$2b2o6b2o$2o10b2o$2o3bo2bo3b2o$5bo2bo$3b2ob2ob2o$5bo2bo$5bo2bo$3b2ob2ob2o$5bo2bo$2o3bo2bo3b2o$2o10b2o$2b2o6b2o$2b2o6b2o!
+Found here, period 10|osc 10||An octagon 2 and eight blinkers: fives and twos.|2b3o4b3o2$o12bo$o4bo2bo4bo$o4bo2bo4bo$3b2ob2ob2o$5bo2bo$5bo2bo$3b2ob2ob2o$o4bo2bo4bo$o4bo2bo4bo$o12bo2$2b3o4b3o!
+Another of period 10|osc 10||An octagon 2 among four beacons: fives and twos.|2b2o6b2o$2b2o6b2o$2o10b2o$2o3bo2bo3b2o$5bo2bo$3b2ob2ob2o$5bo2bo$5bo2bo$3b2ob2ob2o$5bo2bo$2o3bo2bo3b2o$2o10b2o$2b2o6b2o$2b2o6b2o!
 Tumbler|osc 14||Falls over, and falls back.|bo5bo$obo3bobo$o2bobo2bo$2bo3bo$2b2ob2o!
 Two tumblers|osc 14||Side by side, exactly in step.|2o2bobo2b2o$o2bo3bo2bo$ob2o3b2obo2$ob2o3b2obo$o2bo3bo2bo$2o2bobo2b2o!
 Pentadecathlon|osc 15|John Conway, 1970|Ten cells in a row become this.|2bo4bo$2ob4ob2o$2bo4bo!
 Four pentadecathlons|osc 15||They stand in a square and beat as one.|4b2o3bo2bo3b2o$4b5o4b5o$4b2o3bo2bo3b2o2$3o16b3o$3o16b3o$bo18bo$bo18bo$bo18bo$obo16bobo3$obo16bobo$bo18bo$bo18bo$bo18bo$3o16b3o$3o16b3o2$4b2o3bo2bo3b2o$4b5o4b5o$4b2o3bo2bo3b2o!
 Achim's p16|osc 16|Achim Flammenkamp|Four corners throw sparks at each other.|7b2o$7bobo$2bo4bob2o$b2o5bo$o2bo$3o2$10b3o$9bo2bo$4bo5b2o$2b2obo4bo$3bobo$4b2o!
-Found here, period 20|osc 20||Turned up in a search for this app. It may have a name.|2b3o8b3o$2b3o8b3o$2o2b3o4b3o2b2o$2o14b2o$3o12b3o$2bo4bo2bo4bo$2bo4bo2bo4bo$5b2ob2ob2o$7bo2bo$7bo2bo$5b2ob2ob2o$2bo4bo2bo4bo$2bo4bo2bo4bo$3o12b3o$2o14b2o$2o2b3o4b3o2b2o$2b3o8b3o$2b3o8b3o!
+Found here, period 20|osc 20||An octagon 2 among four mazings: fives and fours.|2b3o8b3o$2b3o8b3o$2o2b3o4b3o2b2o$2o14b2o$3o12b3o$2bo4bo2bo4bo$2bo4bo2bo4bo$5b2ob2ob2o$7bo2bo$7bo2bo$5b2ob2ob2o$2bo4bo2bo4bo$2bo4bo2bo4bo$3o12b3o$2o14b2o$2o2b3o4b3o2b2o$2b3o8b3o$2b3o8b3o!
 Queen bee shuttle|osc 30|Bill Gosper, 1970|A queen flies to and fro between two blocks.|9bo$7bobo$6bobo$2o3bo2bo11b2o$2o4bobo11b2o$7bobo$9bo!
 Slow blinkers|osc 30||Two blinkers catch sparks from the middle.|o$o$o3$3o$3o$bo$bo$bo$obo3$obo$bo$bo$bo$3o$3o3$o$o$o!
 Merzenich's p31|osc 31|Matthias Merzenich, 2010|A sparse frame that swings in time.|7b2obo2bob2o$2o4bo2bo4bo2bo4b2o$2o5bobo4bobo5b2o$8bo6bo6$8bo6bo$2o5bobo4bobo5b2o$2o4bo2bo4bo2bo4b2o$7b2obo2bob2o!

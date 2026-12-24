@@ -718,7 +718,7 @@ impl Hash {
             let k = known.iter().position(|k| k.0 == i).unwrap_or_else(|| {
                 let mut rows = [0; 32];
                 self.paint(i, side, 0, 0, coarse, &mut rows);
-                if !crowd.is_empty() && rows.iter().map(|r| r.count_ones()).sum::<u32>() > 32 {
+                if !crowd.is_empty() && rows.iter().map(|r| r.count_ones()).sum::<u32>() > 16 {
                     self.spots(i, side, coarse, &crowd, &mut rows);
                 }
                 next = (next + 1) % KNOWN;
@@ -767,8 +767,8 @@ impl Hash {
     /// Thin out the dots where they are crowded.
     fn spots(&self, i: u16, l: u8, coarse: u8, crowd: &[u16], rows: &mut [u32; 32]) {
         let of = |rows: &[u32; 32], x: usize, y: usize| (0..8).map(|j| (rows[y * 8 + j] >> (x * 8) & 255).count_ones()).sum::<u32>();
-        // Crowded only if more than half of eight by eight dots are set, and then more and more.
-        let full: [u32; 16] = core::array::from_fn(|k| of(rows, k % 4, k / 4).saturating_sub(32));
+        // Crowded only if more than a quarter of eight by eight dots are set, and fully so from half on.
+        let full: [u32; 16] = core::array::from_fn(|k| of(rows, k % 4, k / 4).saturating_sub(16).min(16) * 2);
         self.each_node(i, l, (0, 0), &Bounds { x0: 0, y0: 0, x1: 1 << l, y1: 1 << l }, coarse, &mut |n, x, y| {
             let (x, y) = ((x >> coarse) as usize, (y >> coarse) as usize);
             let full = full[y / 8 * 4 + x / 8];

@@ -43,7 +43,7 @@ impl Slide {
     }
 
     /// Live cells, row by row.
-    pub fn cells(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+    pub fn cells(&self) -> impl Iterator<Item = (i32, i32)> + Clone + '_ {
         (self.from..self.to).flat_map(move |y| {
             self.now[y].iter().enumerate().flat_map(move |(i, w)| {
                 let mut w = *w;
@@ -68,6 +68,9 @@ impl Slide {
             })
         })
     }
+
+    /// What a step costs, in hundreds of instructions.
+    pub fn cost(&self) -> u32 { (self.to - self.from + 2) as u32 * 2 + 20 }
 
     /// One generation. True if something came to the edge and was taken away.
     pub fn step(&mut self) -> bool {

@@ -7,9 +7,10 @@ use precursor_appkit_core::keys::Key;
 
 use crate::away::Goods;
 use crate::best::Best;
+use crate::census::{Census, MARGIN};
 use crate::files::{self, Kind, What};
 use crate::library::{self, Fact};
-use crate::pack::Pack;
+use crate::pack::{Bounds, Pack};
 use crate::patterns::PATTERNS;
 use crate::pulse::Pulse;
 use crate::rle::{self, Board};
@@ -53,6 +54,8 @@ const UNDO: usize = 40;
 const UNDO_BYTES: usize = 24 * 1024;
 /// Things on your own shelf at most.
 const SHELF: usize = 100;
+/// Blocks the microscope looks at if there is too much for all of it.
+const IN_VIEW: usize = 900;
 /// Letters in a name and in a search.
 const LETTERS: usize = 28;
 /// Dots at the top that the library's list takes from the sky.
@@ -89,7 +92,13 @@ impl Film {
                 let part = (before as i32 - zoom as i32) * (left as i32 + 1) / long as i32;
                 // Slowly at the very beginning.
                 let pace = if pace == 1 { (left % 2 == 0) as u64 } else { pace };
-                return (pace, (before as i32 - part) as i8, words);
+                // One size has so many single dots that the device would need most of a second to
+                // paint them.
+                let zoom = match before as i32 - part {
+                    -5 => -6,
+                    z => z as i8,
+                };
+                return (pace, zoom, words);
             }
             (left, before) = (left - long, zoom);
         }
@@ -131,6 +140,17 @@ pub enum Page {
     Name,
     /// Files to and from another computer.
     Door,
+    /// What is on the board?
+    Scope,
+}
+
+/// Where to go back to from something that was taken out alone.
+struct Lent {
+    start: Start,
+    seed: u32,
+    world: u8,
+    age: u64,
+    home: Page,
 }
 
 /// What the camera keeps in view by itself.
@@ -248,6 +268,13 @@ pub struct Desk<S: Shelf> {
     pub door: Option<Result<String, String>>,
     /// Somebody has looked at its page.
     pub visited: bool,
+    /// The microscope, which of its kinds is chosen, and which of that kind.
+    pub census: Option<Census>,
+    pub kind: usize,
+    pub one: Option<usize>,
+    /// Where the camera was before.
+    eye_before: (Eye, Follow),
+    lent: Option<Lent>,
 }
 
 impl<S: Shelf> Desk<S> {
@@ -332,6 +359,11 @@ impl<S: Shelf> Desk<S> {
             name: String::new(),
             door: None,
             visited: false,
+            census: None,
+            kind: 0,
+            one: None,
+            eye_before: (Eye::default(), Follow::Body),
+            lent: None,
         };
         d.preview(0);
         d
@@ -367,6 +399,7 @@ impl<S: Shelf> Desk<S> {
             Page::Keys | Page::Leap | Page::Name => false,
             // Somebody may be at the door.
             Page::Door => true,
+            Page::Scope => self.census.as_ref().is_some_and(|c| !c.done) || self.say.is_some(),
         }
     }
 
@@ -374,6 +407,7 @@ impl<S: Shelf> Desk<S> {
     pub fn interval_ms(&self) -> usize {
         match self.page {
             _ if self.goal.is_some() => BUSY_MS,
+            Page::Scope if self.census.as_ref().is_some_and(|c| !c.done) => BUSY_MS,
             Page::Door => 300,
             Page::Run if !self.paused => self.rate().1,
             _ => SHOW_MS,
@@ -411,6 +445,11 @@ impl<S: Shelf> Desk<S> {
                     }
                 }
                 self.work();
+            }
+            Page::Scope => {
+                if self.census.as_mut().is_some_and(|c| !c.done && c.work(SLICE)) {
+                    self.see_kind();
+                }
             }
             _ => {}
         }
@@ -506,6 +545,7 @@ impl<S: Shelf> Desk<S> {
 
     /// Show entry `i` on the opening page.
     fn preview(&mut self, i: usize) {
+        self.lent = None;
         (self.choice, self.shown, self.say) = (i, 0, None);
         self.start = self.entry(i);
         self.seed = match (&self.start, self.today) {
@@ -675,6 +715,7 @@ impl<S: Shelf> Desk<S> {
     }
 
     fn choose(&mut self) {
+        self.lent = None;
         (self.shown, self.say, self.world, self.goal) = (0, None, 0, None);
         let start = match self.hits.get(self.at) {
             None => Some(Start::Drawing(Pack::default(), rle::BOARD)),
@@ -744,6 +785,122 @@ impl<S: Shelf> Desk<S> {
             }
             _ => {}
         }
+    }
+
+    // ---- the microscope --------------------------------------------------------------
+
+    fn open_scope(&mut self) {
+        (self.goal, self.paused, self.leap) = (None, true, None);
+        let walls = self.walls().map(|w| (w.w as i64, w.h as i64));
+        let all = if self.universe.small() { self.universe.pack() } else { None };
+        let census = match all {
+            Some(p) => Some(Census::of(p, None, walls)),
+            None => {
+                let b = self.eye.cells(crate::screens::WIDE, SKY);
+                let wide = Bounds { x0: b.x0 - MARGIN, y0: b.y0 - MARGIN, x1: b.x1 + MARGIN, y1: b.y1 + MARGIN };
+                self.universe.pack_in(&wide, IN_VIEW).map(|p| Census::of(p, Some(b), walls))
+            }
+        };
+        if census.is_none() {
+            return self.say("Too much at once. Go closer with Z, and try again.");
+        }
+        (self.census, self.kind, self.one, self.page) = (census, 0, None, Page::Scope);
+        self.eye_before = (self.eye, self.follow);
+    }
+
+    /// All of the chosen kind, or the chosen one, in the sky below the list.
+    fn see_kind(&mut self) {
+        let Some(c) = &self.census else { return };
+        let mine = c.things.iter().filter(|t| t.kind as usize == self.kind);
+        let show = |t: &crate::census::Thing| Bounds { x0: t.x, y0: t.y, x1: t.x + t.w as i64 - 1, y1: t.y + t.h as i64 - 1 };
+        let (b, most) = match self.one.and_then(|i| c.things.get(i)) {
+            // With what is around it.
+            Some(t) => {
+                let b = show(t);
+                (Some(Bounds { x0: b.x0 - 6, y0: b.y0 - 6, x1: b.x1 + 6, y1: b.y1 + 6 }), NEAR - 1)
+            }
+            None => (mine.map(show).reduce(Bounds::with), 4),
+        };
+        if let Some(b) = b {
+            self.eye.show(&b, crate::screens::WIDE, SKY - LIST, most);
+            self.eye.y -= self.eye.down(LIST / 2);
+        }
+        self.follow = Follow::Nothing;
+    }
+
+    fn scope_key(&mut self, key: Key) {
+        self.say = None;
+        let Some(c) = &self.census else { return self.page = Page::Run };
+        let n = c.kinds.len();
+        if key.is_back() || matches!(key, Key::Char('i' | 'I')) {
+            (self.census, self.page) = (None, Page::Run);
+            (self.eye, self.follow) = self.eye_before;
+            return;
+        }
+        if key == Key::Char('?') {
+            return self.open_keys();
+        }
+        if !c.done || n == 0 {
+            if matches!(key, Key::Char('n' | 'N')) {
+                self.turn_night();
+            }
+            return;
+        }
+        match key {
+            Key::Up | Key::Down => {
+                self.kind = (self.kind + if key == Key::Up { n - 1 } else { 1 }) % n;
+                self.one = None;
+                self.see_kind();
+            }
+            Key::Left | Key::Right => {
+                let of: Vec<usize> = (0..c.things.len()).filter(|&i| c.things[i].kind as usize == self.kind).collect();
+                let at = self.one.and_then(|o| of.iter().position(|i| *i == o));
+                let next = match (at, key) {
+                    (None, Key::Right) => 0,
+                    (None, _) => of.len().saturating_sub(1),
+                    (Some(a), Key::Right) => (a + 1) % of.len(),
+                    (Some(a), _) => (a + of.len() - 1) % of.len(),
+                };
+                self.one = of.get(next).copied();
+                self.see_kind();
+            }
+            Key::Enter => self.take_out(),
+            Key::Char('f' | 'F') => {
+                self.one = None;
+                self.see_kind();
+            }
+            _ => drop(self.eye_key(key)),
+        }
+    }
+
+    /// The chosen thing alone in a universe of its own.
+    fn take_out(&mut self) {
+        let Some(c) = &mut self.census else { return };
+        let Some(i) = self.one.or_else(|| c.things.iter().position(|t| t.kind as usize == self.kind)) else { return };
+        let (cells, kind) = (c.cells_of(i), c.kinds[self.kind]);
+        if cells.is_empty() {
+            return self.say("This one is too big to take out.");
+        }
+        let (w, h) = (c.things[i].w as i32, c.things[i].h as i32);
+        let p = Pack::from_cells(cells).moved(-w / 2, -h / 2);
+        let name = kind.name.and_then(|n| library::get(n as usize)).map_or("One alone", |m| m.name);
+        self.census = None;
+        // From something taken out, the way back leads to where all began.
+        if self.lent.is_none() {
+            self.lent = Some(Lent { start: self.start.clone(), seed: self.seed, world: self.world, age: self.universe.age(), home: self.home });
+        }
+        (self.start, self.world) = (Start::Mine(name.into(), What::Cells(p, rle::BOARD)), 0);
+        (self.page, self.paused, self.speed) = (Page::Run, false, USUAL);
+        self.again();
+        self.say("Alone. Backspace goes back to where it was.");
+    }
+
+    /// Back from something taken out: the same board, at the same generation.
+    fn give_back(&mut self) {
+        let Some(l) = self.lent.take() else { return };
+        (self.start, self.seed, self.world, self.home) = (l.start, l.seed, l.world, l.home);
+        self.again();
+        self.go_to(l.age);
     }
 
     // ---- your own shelf -------------------------------------------------------------
@@ -853,6 +1010,7 @@ impl<S: Shelf> Desk<S> {
             self.close_editor();
         }
         let name = if found.name.is_empty() { "From a file".to_string() } else { found.name };
+        self.lent = None;
         let before = std::mem::replace(&mut self.start, Start::Mine(name.as_str().into(), found.what));
         (self.world, self.say) = (0, None);
         self.again();
@@ -941,6 +1099,11 @@ impl<S: Shelf> Desk<S> {
             }
             Key::Char('n' | 'N') => self.turn_night(),
             Key::Char('m' | 'M' | '/') => self.open_library(),
+            Key::Char('i' | 'I') if !self.start_is_blank() => {
+                self.home = Page::Show;
+                (self.page, self.goal, self.speed) = (Page::Run, None, USUAL);
+                self.open_scope();
+            }
             Key::Char('?') => self.open_keys(),
             k if k.is_back() => return Action::Leave,
             _ => {}
@@ -975,6 +1138,7 @@ impl<S: Shelf> Desk<S> {
                     (self.page, self.door) = (self.behind, None);
                 }
             }
+            Page::Scope => self.scope_key(key),
             Page::Keys => self.page = self.behind,
         }
         Action::Stay
@@ -1082,8 +1246,10 @@ impl<S: Shelf> Desk<S> {
                 self.name = self.start.name().chars().take(LETTERS).collect();
             }
             Key::Char('g' | 'G') => self.open_door(),
+            Key::Char('i' | 'I') => self.open_scope(),
             Key::Char('e' | 'E' | 'd' | 'D') => self.open_editor(),
             Key::Char('?') => self.open_keys(),
+            k if k.is_back() && self.lent.is_some() => self.give_back(),
             k if k.is_back() => {
                 if matches!(self.start, Start::Drawing(..)) {
                     self.choice = Self::entries() - 1;
@@ -1195,7 +1361,7 @@ impl<S: Shelf> Desk<S> {
     }
 
     fn keep_drawing(&mut self) {
-        self.edited = false;
+        (self.edited, self.lent) = (false, None);
         let cells = self.universe.pack().unwrap_or_default();
         let board = self.start.board();
         let text = rle::drawing(&cells, board);

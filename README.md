@@ -2,13 +2,14 @@
 
 Conway's Game of Life for [Precursor](https://precursor.dev) on the Xous OS: a universe without edges, that you can look at from one cell to the whole of it, and take back to its beginning.
 
-Status: builds against xous-core without warnings, clippy-clean, host tests pass (`cd core && cargo test --release`). It has run on the real Xous in an emulator of the device, all but the page for files, which needs a network the emulator doesn't have: its sockets were tried on a Mac. **It has never run on a real device.** What changed when: [CHANGELOG.md](CHANGELOG.md).
+Status: builds against xous-core without warnings, clippy-clean, host tests pass (`cd core && cargo test --release`). It has run on the real Xous in an emulator of the device, the page for files too, with a small network inside the emulator. **It has never run on a real device.** What changed when: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 
 - **It opens with a film**: five cells and one rule, and then the camera pulls back, and back, to 5,242,880 copies and about a billion living cells. None of it is a recording: press Enter and go anywhere in it. After that come a snowflake (today's, the same on every device with its clock set), a random soup, ten classic patterns, and your own drawing. Left and Right choose.
 - **No edges.** A pattern gets as much room as it needs. `W` gives you a board instead, with edges that touch or with walls.
 - **The library**: 140 machines, found by name or by what they do (`gun`, `ship c/7`, `period 5`, `1970`), each alive below the list, with who found it and when if that is sure. A test runs every one of them and measures what is written about it.
+- **The microscope**: `I` lists what is on the board, by name, with how many, period and speed, and frames each one. What it says is measured there and then. Enter takes one out alone.
 - **Files**: RLE, .cells and .mc (macrocell), in and out, through a small web page in your own network. A damaged file is refused with a sentence that says what is wrong with it. `S` keeps what you see on your own shelf.
 - **Leaps.** The engine never works anything out twice, so where there is order it jumps: millions of generations in a second for a glider gun. `L` leaps as far as you say. Where there is chaos it goes step by step, and says so.
 - **Zoom** from one cell to a dot that is millions of cells wide. The camera stays with the pattern by itself until you take over.
@@ -42,7 +43,12 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | `E` | Draw |
 | | `M` | The library (`/` does the same) |
 | | `S` | Keep it on your shelf, as it is now |
+| | `I` | The microscope: what is on the board? |
 | | `G` | Files, to and from a computer |
+| Microscope | ↑ ↓ | Another kind |
+| | ← → | One after the other |
+| | Enter | Take it out alone. Backspace brings you back |
+| | `Z` `X` `F` | Closer, farther, all of them |
 | Library | letters | Find |
 | | ↑ ↓ ← → | Choose, one or eight at a time |
 | | Enter | Open |
@@ -58,7 +64,7 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 
 ## Nothing flashes
 
-Fast flashing of a large area can cause seizures, and Life can flash. Every picture passes a check (`core/src/calm.rs`) before it is shown: no more than a fifth of the screen turns light and dark more than three times in any second. A picture that would do it waits, while the universe goes on. There is no switch for it.
+Fast flashing of a large area can cause seizures, and Life can flash. Every picture passes a check (`core/src/calm.rs`) before it is shown: no more than a fifth of the screen turns light and dark more than three times in any second. A change of a large part from light to dark, as from night to day, comes once a second at most. A picture that would do more waits, while the universe goes on, and then shows what was wanted last. There is no switch for it.
 
 ## Storage
 
@@ -81,6 +87,7 @@ Read: RLE, .cells, and .mc for two kinds of cells, up to 32 KB, for the rule B3/
 
 - Never run on a real device.
 - Memory ends somewhere: a pattern may cover 400 tiles of 32 by 32 cells, or more if there is enough order in it. When it can't go on, it says so.
+- The microscope looks at up to 2,000 blocks of 8 by 8 cells, and otherwise at what is in view. It frames 600 things. Puffers, rakes and guns with a beat over 130 are "Still changing" to it. It watches each thing alone: what will happen when two of them meet it doesn't say.
 - "Settled" is judged by the number of cells: it has to repeat for 240 generations at least, with a period of 60 at most. Two gliders far apart that will meet much later can fool it. If they do meet, it takes the word back.
 
 ## Building
@@ -102,6 +109,9 @@ core/src/view.rs       the camera, and drawing cells at any size
 core/src/calm.rs       no flashing
 core/src/glass.rs      the screen: only what changed is painted
 core/src/library.rs    famous machines (library.txt), and finding them
+core/src/census.rs     the microscope: cuts the board into things and finds out what they do
+core/src/slide.rs      the small board on which they are watched
+core/src/known.rs      what the library's machines look like, made by a test
 core/src/files.rs      RLE, .cells and .mc, in and out
 core/src/away.rs       the web page for files, without sockets
 core/src/desk.rs       pages, keys, speed, what is kept

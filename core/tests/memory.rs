@@ -206,6 +206,16 @@ fn it_never_needs_more_than_300_kb() {
     play(&mut d, "<<<<<<<,,,>>>", 100);
     play(&mut d, "l\r", 600);
     part("soup");
+    // The microscope over soups of every age, and over the giant.
+    for n in 0..6 {
+        play(&mut d, "r9", 5 + n * n * 12);
+        play(&mut d, "i", 200);
+        println!("  {} alive, things {:?}, {:?}", d.universe.population(), d.census.as_ref().map(|c| c.things.len()), d.say);
+        play(&mut d, "\u{2193}\u{2192}\r", 30);
+        play(&mut d, "i", 50);
+        play(&mut d, "\u{8}\u{8}", 100);
+        part("the microscope");
+    }
     let mut dice = Dice(seed(50));
     play(&mut d, "e", 0);
     for _ in 0..400 {

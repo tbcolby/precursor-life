@@ -283,11 +283,50 @@ impl Universe {
     /// quadtree. False if that is still a lot.
     pub fn rest(&mut self) -> bool {
         self.forget();
-        let ok = self.use_hash();
-        match &mut self.space {
-            Some(Space::Hash(h)) => ok && h.shrink(RESTING),
-            _ => false,
+        self.small()
+    }
+
+    /// Less memory, with the past if that is possible. False if it is still a lot: then
+    /// the past is gone.
+    pub fn small(&mut self) -> bool {
+        let ok = self.use_hash()
+            && match &mut self.space {
+                Some(Space::Hash(h)) => h.shrink(RESTING),
+                _ => false,
+            };
+        if !ok {
+            self.forget();
         }
+        ok
+    }
+
+    /// The cells in a box, if they take no more than `most` blocks.
+    pub fn pack_in(&self, b: &Bounds, most: usize) -> Option<Pack> {
+        let near = |v: i64| i32::try_from(v).is_ok();
+        if !near(b.x0) || !near(b.y0) || !near(b.x1) || !near(b.y1) {
+            return None;
+        }
+        let mut out = Vec::new();
+        let inside = |x: i64, y: i64| x + 7 >= b.x0 && y + 7 >= b.y0 && x <= b.x1 && y <= b.y1;
+        match self.space.as_ref()? {
+            Space::Field(f) => f.each(|x, y, rows| {
+                for (by, r) in rows.chunks(8).enumerate() {
+                    for bx in 0..4 {
+                        let (x, y) = (x + bx * 8, y + by as i64 * 8);
+                        let bits = r.iter().enumerate().fold(0, |a, (i, r)| a | ((r >> (bx * 8) & 255) as u64) << (i * 8));
+                        if bits != 0 && inside(x, y) && out.len() <= most {
+                            out.push(Block { x: (x >> 3) as i32, y: (y >> 3) as i32, bits });
+                        }
+                    }
+                }
+            }),
+            Space::Hash(h) => h.each(b.x0, b.y0, b.width() as i64, b.height() as i64, 0, &mut |x, y, bits| {
+                if bits != 0 && out.len() <= most {
+                    out.push(Block { x: (x >> 3) as i32, y: (y >> 3) as i32, bits });
+                }
+            }),
+        }
+        (out.len() <= most).then(|| Pack::from_blocks(out))
     }
 
     /// See [`Field::each`] and [`Hash::each`].

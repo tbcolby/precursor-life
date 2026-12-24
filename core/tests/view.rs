@@ -96,8 +96,8 @@ fn crowds_are_gray_and_loners_stay() {
     let c: Vec<_> = (0..40).flat_map(|i| [(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)].map(|(x, y)| (x + i * 100, y + i * 100))).collect();
     let u = Universe::from_hash(Hash::from_pack(&Pack::from_cells(c), 9000).unwrap());
     for zoom in [-4, -5, -6] {
-        let m = map(&u, &View { x: 2000, y: 2000, zoom }, 336, 412);
-        let n = (0..336 * 412).filter(|i| m.get(i % 336, i / 336)).count() as i32;
+        let m = map(&u, &View { x: 2000, y: 2000, zoom }, 300, 400);
+        let n = (0..300 * 400).filter(|i| m.get(i % 300, i / 300)).count() as i32;
         assert!(n >= 40.min(4000 >> -zoom), "{zoom}: {n}");
     }
 }

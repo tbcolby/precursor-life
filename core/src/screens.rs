@@ -2,10 +2,12 @@
 //! night.
 
 use crate::best::CHALLENGE_CELLS;
+use crate::census::Kind;
 use crate::desk::{Desk, Page, Pick, Shelf, FILM, LIST, ROWS, SKY};
 use crate::library;
 use crate::universe::Gait;
 use crate::patterns::PATTERNS;
+use crate::pack::Bounds;
 use crate::picture::{area, Area, Face, Ink, Picture};
 use crate::pulse;
 use crate::say::{commas, short, span};
@@ -34,6 +36,9 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     if d.page == Page::Draw {
         cursor(p, d);
     }
+    if d.page == Page::Scope {
+        frames(p, d);
+    }
     ruler(p, d);
     match d.page {
         Page::Show => show(d, p),
@@ -45,6 +50,10 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         }
         Page::Name => name(d, p),
         Page::Door => door(d, p),
+        Page::Scope => {
+            kinds(d, p);
+            kind(d, p);
+        }
         _ => editor(d, p),
     }
     if d.night {
@@ -165,7 +174,7 @@ fn run<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     if d.progress().is_some() {
         hints(p, &gait(d.universe.gait()), "Any key stops.");
     } else if d.paused {
-        hints(p, "Space go   , . one back, one on   < > a hundred   L leap", "Z X closer, farther   E draw   S keep   ? all keys");
+        hints(p, "Space go   , . one back, one on   < > a hundred   L leap", "I what is this?   E draw   S keep   Z X closer   ? all keys");
     } else {
         let a = match d.speeds() {
             (asked, Some(real)) => format!("Space stop   + - speed, wants {}, gets {} a second", short(asked), short(real)),
@@ -261,6 +270,106 @@ fn machine<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     let a = if d.sure { "F2 again: gone for good.   Any other key keeps it." } else { "\u{2191} \u{2193} choose   Enter open   type to find" };
     let b = if mine { "F1 files   F2 throw away   Backspace back" } else { "F1 files, in and out   Backspace back" };
     hints(p, a, b);
+}
+
+/// Around everything of the chosen kind.
+fn frames<S: Shelf>(p: &mut Picture, d: &Desk<S>) {
+    let Some(c) = d.census.as_ref().filter(|c| c.done) else { return };
+    let (sky, ink) = if d.night { (Ink::Dark, Ink::Light) } else { (Ink::Light, Ink::Dark) };
+    for (i, t) in c.things.iter().enumerate().filter(|(_, t)| t.kind as usize == d.kind) {
+        let b = Bounds { x0: t.x, y0: t.y, x1: t.x + t.w as i64 - 1, y1: t.y + t.h as i64 - 1 };
+        let Some(a) = d.eye.around(WIDE, SKY, &b) else { continue };
+        // Never smaller than one can see.
+        let (gx, gy) = ((9 - (a.x1 - a.x0)).max(0) / 2 + 2, (9 - (a.y1 - a.y0)).max(0) / 2 + 2);
+        let a = Area { x0: a.x0 - gx, y0: a.y0 - gy, x1: a.x1 + gx, y1: a.y1 + gy };
+        if a.y1 > SKY {
+            continue;
+        }
+        let one = d.one == Some(i);
+        p.frame(a.inside(-1 - one as i32), 1, sky);
+        p.frame(if one { a.inside(-1) } else { a }, 1 + one as i32, ink);
+    }
+}
+
+/// How one is called, and what it does in a word.
+fn called(k: &Kind) -> (&'static str, String) {
+    let name = k.name.and_then(|n| library::get(n as usize)).map(|m| m.name);
+    match (name, k.fact) {
+        (Some(n), Some(f)) => (n, f.short()),
+        (_, Some(f)) => ("No name here", f.short()),
+        _ if k.at_the_edge() => ("At the edge", String::new()),
+        _ => ("Still changing", String::new()),
+    }
+}
+
+/// What there is, above the sky.
+fn kinds<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let top = area(0, 0, WIDE, LIST);
+    p.fill(top, Ink::Light);
+    p.fill(area(0, LIST - 1, WIDE, 1), Ink::Dark);
+    p.fill(area(0, 23, WIDE, 1), Ink::Dark);
+    if let Some(c) = &d.census {
+        let all: u32 = c.kinds.iter().map(|k| k.count).sum();
+        let n = c.kinds.len();
+        let text = match () {
+            _ if !c.done => format!("Looking ... {}%", c.progress()),
+            _ if all == 0 => "Nothing here".into(),
+            _ if c.in_view() => format!("In view: {} thing{}", commas(all as u64), if all == 1 { "" } else { "s" }),
+            _ => format!("On the board: {} thing{}", commas(all as u64), if all == 1 { "" } else { "s" }),
+        };
+        p.text(LEFT, 7, Face::Bold, Ink::Dark, &text);
+        if c.done && n > 0 {
+            p.right(RIGHT, 8, Face::Small, Ink::Dark, &format!("{} kind{}", n, if n == 1 { "" } else { "s" }));
+            let from = d.kind.saturating_sub(ROWS / 2).min(n.saturating_sub(ROWS));
+            for (i, k) in c.kinds.iter().enumerate().skip(from).take(ROWS) {
+                let y = 25 + (i - from) as i32 * 15;
+                let (name, what) = called(k);
+                let face = if i == d.kind { Face::Bold } else { Face::Small };
+                p.right(LEFT + 24, y + 1, face, Ink::Dark, &commas(k.count as u64));
+                p.text(LEFT + 34, y + 1, face, Ink::Dark, name);
+                p.right(RIGHT, y + 1, Face::Small, Ink::Dark, &what);
+                if i == d.kind {
+                    p.fill(area(0, y - 1, WIDE, 15), Ink::Flip);
+                }
+            }
+        }
+    }
+    if d.night {
+        p.fill(top, Ink::Flip);
+    }
+}
+
+/// The chosen kind.
+fn kind<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
+    let Some(c) = &d.census else { return };
+    let Some(k) = c.kinds.get(d.kind).filter(|_| c.done) else {
+        p.text(LEFT, SKY + 5, Face::Big, Ink::Dark, "The microscope");
+        let line = if c.done { "There is nothing alive to look at." } else { "Every thing is taken out and watched alone." };
+        p.text(LEFT, SKY + 27, Face::Bold, Ink::Dark, line);
+        return hints(p, "", "Backspace back");
+    };
+    let (name, _) = called(k);
+    p.text(LEFT, SKY + 5, Face::Big, Ink::Dark, name);
+    let of: Vec<usize> = (0..c.things.len()).filter(|&i| c.things[i].kind as usize == d.kind).collect();
+    let which = match d.one.and_then(|o| of.iter().position(|i| *i == o)) {
+        Some(i) => format!("{} of {}", i + 1, commas(k.count as u64)),
+        None => format!("{} here", commas(k.count as u64)),
+    };
+    p.right(RIGHT, SKY + 10, Face::Small, Ink::Dark, &which);
+    let fact = match (&d.say, k.fact) {
+        (Some((s, _)), _) => s.clone(),
+        (_, Some(f)) => f.text(),
+        _ if k.at_the_edge() => "The edge has a hand in what this will do.".into(),
+        _ => "Alone, it doesn't come back to how it is now.".into(),
+    };
+    p.text(LEFT, SKY + 27, Face::Bold, Ink::Dark, &fact);
+    let about = k.name.and_then(|n| library::get(n as usize)).map_or("", |m| m.about);
+    let about = if k.fact.is_some() && k.name.is_none() { "The library has nothing like it." } else { about };
+    p.text(LEFT, SKY + 40, Face::Small, Ink::Dark, about);
+    let more = if c.more { "   There are too many to frame them all." } else { "" };
+    let like = if k.count == 1 || k.fact == Some(library::Fact::Still) { "" } else { ", the first of them" };
+    p.text(LEFT, SKY + 52, Face::Small, Ink::Dark, &format!("{} cell{}{like}.{more}", commas(k.cells as u64), if k.cells == 1 { "" } else { "s" }));
+    hints(p, "\u{2191} \u{2193} kind   \u{2190} \u{2192} one after the other   Enter take it out", "Z X closer, farther   F all of them   Backspace back");
 }
 
 /// A name for your shelf.
@@ -394,6 +503,7 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
     ("World", &[
         ("W", "no edges, edges that touch, walls"),
         ("E", "draw"),
+        ("I", "the microscope: what is on the board?"),
         ("M", "the library: look for a machine"),
         ("S", "keep this on your own shelf there"),
         ("G", "files, to and from a computer"),

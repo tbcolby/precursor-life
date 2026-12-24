@@ -132,6 +132,7 @@ fn everything_kept_by_later_ones_opens() {
         (kept!("0.2.0", "best"), kept!("0.2.0", "drawing"), kept!("0.2.0", "looks"), kept!("0.2.0", "cells.txt")),
         (kept!("0.3.0", "best"), kept!("0.3.0", "drawing"), kept!("0.3.0", "looks"), kept!("0.3.0", "cells.txt")),
         (kept!("0.4.0", "best"), kept!("0.4.0", "drawing"), kept!("0.4.0", "looks"), kept!("0.4.0", "cells.txt")),
+        (kept!("0.5.0", "best"), kept!("0.5.0", "drawing"), kept!("0.5.0", "looks"), kept!("0.5.0", "cells.txt")),
     ] {
         let d = desk(&with(&[("best", best), ("drawing", drawing), ("looks", looks)]));
         assert_eq!((d.best.random, d.best.drawing, d.best.cells, d.night), (4213, 1875, 7, false));
@@ -140,17 +141,23 @@ fn everything_kept_by_later_ones_opens() {
 }
 
 #[test]
-fn the_shelf_of_0_4_opens() {
-    let m = with(&[
-        ("mine", include_bytes!("saves/0.4.0/mine")),
-        ("mine-0", include_bytes!("saves/0.4.0/mine-0")),
-        ("mine-1", include_bytes!("saves/0.4.0/mine-1")),
-    ]);
-    let mut d = desk(&m);
-    keys(&mut d, "/yours");
-    assert_eq!((d.hits.len(), d.start.name(), d.universe.population()), (2, "Five cells", 26_214_400));
-    keys(&mut d, &DOWN.to_string());
-    assert_eq!((d.start.name(), d.universe.population()), ("My gun", 36));
+fn the_shelves_of_earlier_ones_open() {
+    macro_rules! shelf {
+        ($v:literal) => {
+            [
+                ("mine", &include_bytes!(concat!("saves/", $v, "/mine"))[..]),
+                ("mine-0", &include_bytes!(concat!("saves/", $v, "/mine-0"))[..]),
+                ("mine-1", &include_bytes!(concat!("saves/", $v, "/mine-1"))[..]),
+            ]
+        };
+    }
+    for files in [shelf!("0.4.0"), shelf!("0.5.0")] {
+        let mut d = desk(&with(&files));
+        keys(&mut d, "/yours");
+        assert_eq!((d.hits.len(), d.start.name(), d.universe.population()), (2, "Five cells", 26_214_400));
+        keys(&mut d, &DOWN.to_string());
+        assert_eq!((d.start.name(), d.universe.population()), ("My gun", 36));
+    }
 }
 
 #[test]
@@ -601,7 +608,7 @@ fn mash(part: u64, letters: &str, gap: u32) {
     let mut paper = Picture::new(screens::WIDE, 503);
     let mut judge = Judge::default();
     let (mut now, mut held, mut shown, mut most, mut left) = (0u64, 0, 0, 0, 0);
-    let mut pages = [0; 8];
+    let mut pages = [0; 12];
     for n in 0..12_000 {
         d.clock(now);
         if dice.roll(gap) == 0 {
@@ -644,6 +651,8 @@ fn random_keys_2() { mash(32, ALL, 40) }
 #[test]
 fn random_keys_4() { mash(34, "/mMsgE\r\r\r unat5 \u{11}\u{12}\u{8}\u{8}\u{8}\u{14}\u{14}\u{14}\u{2190}\u{2191}\u{2192}\u{2193}+9?l", 10) }
 #[test]
+fn random_keys_5() { mash(35, "iIiiii\r\r9 Ezxfnww\u{8}\u{8}\u{2190}\u{2191}\u{2192}\u{2193}\u{2193}\u{2193}+?rt,>", 6) }
+#[test]
 fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0l+\u{8}\u{2192}", 3) }
 
 /// Sixty presses, sixteen a second, of whatever repaints a lot: a large part of the
@@ -653,7 +662,7 @@ fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0l+\u{8}\u{2192}", 3) }
 fn quick_presses_do_not_swap_the_screen() {
     let field = Pack::from_cells((0..90_000).filter(|i| i % 7 < 5).map(|i| (i % 300, i / 300)));
     let file = life_core::rle::drawing(&field, life_core::rle::BOARD);
-    for (first, presses) in [("", "n"), ("\r", "n"), ("\r", "r"), ("", "\r\u{8}"), ("", "m\u{8}"), ("n", "m\u{8}"), ("n", "?\u{8}"), ("n", "\u{2190}\r\u{8}\u{2192}"), ("\u{2190}", "\r\u{8}"), ("\u{2190}\r", "zxf"), ("\u{2190}\r", "e\u{14}n"), ("\u{2190}\r", "rwn"), ("m", "\u{2193}")] {
+    for (first, presses) in [("", "n"), ("\r", "n"), ("\r", "r"), ("", "\r\u{8}"), ("", "m\u{8}"), ("n", "m\u{8}"), ("n", "?\u{8}"), ("n", "\u{2190}\r\u{8}\u{2192}"), ("\u{2190}", "\r\u{8}"), ("\u{2190}\r", "zxf"), ("\u{2190}\r", "e\u{14}n"), ("\u{2190}\r", "rwn"), ("m", "\u{2193}"), ("\u{2190}\r", "i"), ("\u{2190}\ri", "n\u{2193}\r\u{8}i")] {
         for odd in [0, 1] {
             let m = with(&[("drawing", file.as_bytes())]);
             let mut d = desk(&m);
@@ -690,6 +699,81 @@ fn quick_presses_do_not_swap_the_screen() {
             screens::draw(&mut d, &mut p);
             assert!(there && *g.shown() == p, "{first:?} {presses:?}");
         }
+    }
+}
+
+/// The microscope over the ash of the R-pentomino: what it lists, where it looks, and
+/// that a thing taken out and left again leaves everything as it was.
+#[test]
+fn the_microscope_finds_its_way_back() {
+    let m = Mem::default();
+    let mut d = desk(&m);
+    five(&mut d);
+    let mut now = 0;
+    keys(&mut d, "l1103\r");
+    arrive(&mut d, &mut now, 2000);
+    let look = |d: &mut Desk<Mem>| {
+        let mut n = 0;
+        while d.playing() && n < 400 {
+            d.tick();
+            n += 1;
+        }
+        n
+    };
+    let (before, eye) = (d.universe.pack().unwrap(), d.eye);
+    keys(&mut d, "i");
+    assert_eq!(d.page, Page::Scope);
+    let n = look(&mut d);
+    let c = d.census.as_ref().unwrap();
+    println!("the ash of the R-pentomino: {n} ticks of 50 ms");
+    assert!(c.done && n < 60);
+    assert_eq!(c.kinds.iter().map(|k| k.count).collect::<Vec<_>>(), [6, 4, 8, 4, 1, 1, 1]);
+    // Down to the blinkers, one after the other: each is in the middle of the free sky.
+    keys(&mut d, "\u{2193}");
+    for i in 0..5 {
+        keys(&mut d, "\u{2192}");
+        let t = d.census.as_ref().unwrap().things[d.one.unwrap()];
+        assert!(t.kind == 1 && (0..t.w as i64).any(|x| (0..t.h as i64).any(|y| d.universe.get(t.x + x, t.y + y))));
+        let a = d.eye.place(screens::WIDE, 412, t.x, t.y).unwrap();
+        assert!((60..276).contains(&a.x0) && (200..340).contains(&a.y0), "{i}: {a:?}");
+    }
+    keys(&mut d, "\r");
+    assert_eq!((d.page, d.start.name(), d.universe.population(), d.universe.age()), (Page::Run, "Blinker", 3, 0));
+    (0..30).for_each(|_| _ = d.tick());
+    // Out of that one more, and all the way back with one key.
+    keys(&mut d, "i");
+    look(&mut d);
+    keys(&mut d, "\r\u{8}");
+    arrive(&mut d, &mut now, 2000);
+    assert_eq!((d.start.name(), d.universe.age(), d.page), ("R-pentomino", 1103, Page::Run));
+    assert!(d.universe.pack().unwrap() == before);
+    keys(&mut d, "i");
+    look(&mut d);
+    d.eye = eye;
+    keys(&mut d, "\u{2193}zz\u{8}");
+    assert!(d.page == Page::Run && d.universe.pack().unwrap() == before);
+    // The next Backspace leaves as always.
+    keys(&mut d, "\u{8}");
+    assert_eq!(d.page, Page::Show);
+}
+
+/// Whatever is on the board, the answer is there after a few seconds.
+#[test]
+fn the_microscope_is_never_long() {
+    for (first, gens) in [("\u{2192}\r", 40), ("\u{2192}\u{2192}\r", 1), ("\u{2192}\u{2192}\r", 60), ("\u{2192}\u{2192}\r", 700), ("\r", 60), ("\r", 3000), ("\u{2192}\u{2192}\rw", 300), ("mcopper\r", 50), ("mgosper\r", 900)] {
+        let mut d = desk(&Mem::default());
+        let mut now = 0;
+        keys(&mut d, &format!("{first}l{gens}\r"));
+        arrive(&mut d, &mut now, 4000);
+        keys(&mut d, "i");
+        let mut n = 0;
+        while d.page == Page::Scope && !d.census.as_ref().unwrap().done {
+            d.tick();
+            n += 1;
+            assert!(n < 200, "{first:?} {gens}");
+        }
+        let kinds = d.census.as_ref().map(|c| (c.in_view(), c.things.len(), c.kinds.len()));
+        println!("LOOK {:?} at {gens}: {n} ticks of 50 ms, {} alive, {kinds:?}, {:?}", d.start.name(), d.universe.population(), d.say);
     }
 }
 

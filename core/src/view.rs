@@ -58,6 +58,14 @@ impl View {
         ((0..mw as i64).contains(&x) && (0..mh as i64).contains(&y)).then(|| area(x as i32 * d, y as i32 * d, d, d))
     }
 
+    /// Where a box of cells is on the screen. `None` if none of it is.
+    pub fn around(&self, w: i32, h: i32, b: &Bounds) -> Option<Area> {
+        let (_, _, x0, y0) = self.frame(w, h);
+        let at = |v: i64, o: i64| (((v >> self.coarse()) - o).clamp(-9999, 9999)) as i32 * self.dots();
+        let a = Area { x0: at(b.x0, x0), y0: at(b.y0, y0), x1: at(b.x1, x0) + self.dots(), y1: at(b.y1, y0) + self.dots() };
+        (a.x1 > 0 && a.y1 > 0 && a.x0 < w && a.y0 < h).then_some(a)
+    }
+
     /// The cell at a dot of the screen.
     pub fn cell_at(&self, w: i32, h: i32, px: i32, py: i32) -> (i64, i64) {
         let (_, _, x0, y0) = self.frame(w, h);

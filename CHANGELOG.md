@@ -1,5 +1,16 @@
 # Changes
 
+## 0.5.0: The microscope
+
+- **What is this?** Press `I`. Everything on the board is taken out and watched alone, and you get a list: how many of each, its name, its period or its speed. It knows a thing whichever way round it lies and whatever moment it is in, and parts that need each other, such as the four of a glider gun, count as one.
+- ↑ ↓ choose a kind, and each of its kind gets a frame in the sky. ← → go from one to the next. Enter takes that one out alone, and Backspace brings you back to the same board at the same generation.
+- **It says only what it has seen.** Period and speed are measured there and then; the name comes from the library. What the library doesn't have is called "No name here", what never comes back to how it is now "Still changing", and what touches an edge "At the edge". Things that leave a trail (puffers, rakes) and guns with a beat over 130 stay "Still changing" for now, and so does what isn't sorted out after three seconds of thinking.
+- It found mistakes in the library: "Three blinkers and a pulsar" had two, and four oscillators found for 0.4 are known ones side by side. Corrected.
+- **The door works on Xous.** In 0.4 opening the page for files cut the connection it needed. Tried now on the real Xous in an emulator with a network: opened four times in a row, files out and in.
+- All of the app now takes less than 300 KB at any time, the door included. 0.4 could take 310, and 64 more while the door was open.
+- **The opening film keeps moving** while the camera pulls back. Crowds that are too far away for single cells are gray, darker or lighter by how much lives there.
+- A change of all the screen, such as night to day, comes once a second at most, however fast you press. The last press counts.
+
 ## 0.4.0: The library
 
 - **140 machines**, found by name or by what they do: press `M` and type `acorn`, `gun`, `ship c/7`, `period 5` or `1970`. Each one is alive below the list, with who found it and when. Where that isn't sure, nothing is said. No fact in it is copied: a test runs every machine and measures its period, its speed, its growth or how long it lasts.
