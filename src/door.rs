@@ -5,7 +5,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{sync_channel, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use life_core::away::{self, Goods, Line, News};
@@ -22,6 +22,14 @@ const PIECE: usize = 1024;
 /// Measured in an emulator: 36 KB are used.
 const STACK: usize = 48 * 1024;
 
+/// The thread that closes has this much: it waits, and that is all it does.
+const SMALL: usize = 8 * 1024;
+/// Connections that can wait to be closed.
+const CLOSING: usize = 6;
+
+/// A door is open as long as this is there. Closing takes the network seconds, up to
+/// twenty if a caller doesn't hang up. So two threads belong to it: one that serves, with a
+/// large stack, which is gone soon after it is told to, and a small one that closes.
 pub struct Door {
     stop: Arc<AtomicBool>,
     news: Receiver<News>,
@@ -71,6 +79,9 @@ impl Door {
         let stop = Arc::new(AtomicBool::new(false));
         let (tell, news) = sync_channel(4);
         let flag = stop.clone();
+        let (away, old) = sync_channel::<Box<dyn Send>>(CLOSING);
+        let closer = Helper::start(SMALL, move || old.into_iter().for_each(drop)).ok_or("No room for that now. Try again.")?;
+        leaving().push(closer);
         let wait = move || {
             while !flag.load(SeqCst) {
                 match answer(&listener) {
@@ -78,12 +89,14 @@ impl Door {
                         // It never waits inside the network: there it couldn't be stopped.
                         s.set_nonblocking(true).ok();
                         s.set_write_timeout(Some(SLOW)).ok();
-                        match goods.serve(&word, &mut Wire { stream: s, stop: &flag }) {
+                        let mut wire = Wire { stream: s, stop: &flag };
+                        match goods.serve(&word, &mut wire) {
                             // Must arrive, whoever is slow.
                             Some(n @ News::Came(_)) => drop(tell.send(n)),
                             Some(n) => drop(tell.try_send(n)),
                             None => {}
                         }
+                        away.send(Box::new(wire.stream)).ok();
                     }
                     Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(MOMENT),
                     Err(e) => {
@@ -92,6 +105,7 @@ impl Door {
                     }
                 }
             }
+            away.send(Box::new(listener)).ok();
         };
         let thread = Helper::start(STACK, wait).ok_or("No room for that now. Try again.")?;
         Ok((Self { stop, news, thread: Some(thread) }, address))
@@ -101,16 +115,29 @@ impl Door {
 }
 
 impl Drop for Door {
-    /// Its memory is needed again: wait a moment until the thread is gone.
+    /// Its memory is needed again: wait a moment until the large thread is gone. If it
+    /// takes longer, it is seen off later.
     fn drop(&mut self) {
         self.stop.store(true, SeqCst);
         let since = Instant::now();
         while self.thread.as_ref().is_some_and(|t| !t.is_finished()) && since.elapsed() < 6 * MOMENT {
             std::thread::sleep(MOMENT / 5);
         }
-        if let Some(t) = self.thread.take().filter(Helper::is_finished) {
-            t.join();
-        }
+        leaving().extend(self.thread.take());
+        see_off();
+    }
+}
+
+/// Threads that were told to go, and hold their memory until they have.
+static LEAVING: Mutex<Vec<Helper>> = Mutex::new(Vec::new());
+
+fn leaving() -> MutexGuard<'static, Vec<Helper>> { LEAVING.lock().unwrap_or_else(|e| e.into_inner()) }
+
+/// Take back the memory of those that are gone.
+pub fn see_off() {
+    let mut all = leaving();
+    while let Some(i) = all.iter().position(Helper::is_finished) {
+        all.swap_remove(i).join();
     }
 }
 

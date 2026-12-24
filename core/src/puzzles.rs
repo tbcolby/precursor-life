@@ -46,7 +46,7 @@ const GLIDER: (&str, i32, i32) = ("bo$2bo$3o!", -12, -12);
 pub const PUZZLES: [Puzzle; 12] = [
     Puzzle {
         name: "Stand still", goal: "Four cells that stay exactly as they are.",
-        hint: "Each one needs two or three neighbors. Stay close together.",
+        hint: "Each needs two or three neighbors: stay close.",
         given: ("!", 0, 0), frame: (-4, -4, 3, 3), most: 4, want: Want::Yours { by: 12 }, way: ("2o$2o!", 0, 0), speed: 3,
     },
     Puzzle {
@@ -61,12 +61,12 @@ pub const PUZZLES: [Puzzle; 12] = [
     },
     Puzzle {
         name: "Stop the glider", goal: "At generation 200 nothing may be left.",
-        hint: "Three in a row are enough, a little to the side of its way.",
+        hint: "Three in a row, a little to the side of its way.",
         given: GLIDER, frame: (-4, -4, 5, 5), most: 3, want: Want::Nothing { from: 0, by: 200 }, way: ("3o!", -3, -3), speed: 4,
     },
     Puzzle {
         name: "One cell too many", goal: "Put one cell more, and it goes on for 1,000.",
-        hint: "Outside, near a corner of the long side, with one step between.",
+        hint: "Near a corner of the long side, with a gap.",
         given: ("b2o$o2bo$b2o!", 0, 0), frame: (-3, -3, 6, 5), most: 1, want: Want::Lasts(1000), way: ("o!", 3, 4), speed: 6,
     },
     Puzzle {
@@ -91,7 +91,7 @@ pub const PUZZLES: [Puzzle; 12] = [
     },
     Puzzle {
         name: "A long goodbye", goal: "Seven cells, all gone, but not before 100.",
-        hint: "Two beside each other, one below, and far to the right four.",
+        hint: "Two side by side, one below, four far right.",
         given: ("!", 0, 0), frame: (-6, -5, 6, 4), most: 7, want: Want::Nothing { from: 100, by: 1000 }, way: ("6bo$2o$bo3b3o!", -4, -1), speed: 4,
     },
     Puzzle {
@@ -101,7 +101,7 @@ pub const PUZZLES: [Puzzle; 12] = [
     },
     Puzzle {
         name: "Seven cells", goal: "Seven cells that go on for 5,000 generations.",
-        hint: "Three in a row, a gap in the middle of seven places, a nut.",
+        hint: "It fits in 7 by 3 cells. The library has it.",
         given: ("!", 0, 0), frame: (-6, -5, 6, 4), most: 7, want: Want::Lasts(5000), way: ("bo$3bo$2o2b3o!", -3, -1), speed: 9,
     },
 ];

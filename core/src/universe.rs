@@ -196,6 +196,9 @@ impl Universe {
         Some(Space::Hash(h))
     }
 
+    /// Nothing is here any more, and nothing is held.
+    pub fn clear(&mut self) { *self = Self { rule: self.rule, short: self.short, room: self.room, ..Self::new() }; }
+
     /// Generation 0 of something that only the quadtree can hold.
     pub fn begin_with(&mut self, make: Make) -> bool {
         *self = Self { rule: self.rule, short: self.short, room: self.room, start: None, make: Some(make.clone()), ..Self::new() };
@@ -393,8 +396,10 @@ impl Universe {
                 made
             }
             Some(Space::Field(f)) => {
-                let (p, tiles) = (f.pack(), f.most());
+                let (mut p, tiles) = (f.pack(), f.most());
                 drop(f);
+                // It was made while the engine was there, so it may lie in the middle of its gap.
+                p.settle();
                 self.settle();
                 let made = make();
                 // It fitted before.
@@ -425,7 +430,12 @@ impl Universe {
         if let Some(Space::Grid(_)) = &self.space {
             return true;
         }
-        let ok = self.use_hash()
+        // Not a large one first that is cut down then: there may be no gap for it.
+        let nodes = self.room.nodes;
+        self.room.nodes = nodes.min(RESTING);
+        let tree = self.use_hash();
+        self.room.nodes = nodes;
+        let ok = tree
             && match &mut self.space {
                 Some(Space::Hash(h)) => h.shrink(RESTING),
                 _ => false,
@@ -826,7 +836,7 @@ impl Universe {
         let p = match &self.space {
             Some(Space::Field(f)) => f.pack_within(most),
             Some(Space::Hash(h)) => h.pack(most),
-            Some(Space::Grid(g)) => Some(g.pack()).filter(|p| p.blocks().len() <= most),
+            Some(Space::Grid(g)) => g.pack_within(most),
             None => None,
         };
         let Some(p) = p else { return };

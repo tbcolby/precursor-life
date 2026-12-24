@@ -8,27 +8,30 @@ use life_core::pack::Pack;
 use life_core::screens;
 use life_core::sound::Band;
 use precursor_appkit_core::keys::Key;
-use std::alloc::{GlobalAlloc, Layout, System};
+use life_core::small::Small;
+use std::alloc::{GlobalAlloc, Layout};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// The door's thread has this much, see `src/door.rs`.
 const STACK: usize = 48 * 1024;
 /// And the speaker's this, with a ring of samples, see `src/sound.rs`.
-const SPEAKER: usize = (96 + 17) * 1024;
+const SPEAKER: usize = (88 + 17) * 1024;
 
 struct Count;
+/// As in the app.
+static HEAP: Small = Small::new();
 static NOW: AtomicUsize = AtomicUsize::new(0);
 static MOST: AtomicUsize = AtomicUsize::new(0);
 
 unsafe impl GlobalAlloc for Count {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         MOST.fetch_max(NOW.fetch_add(l.size(), Relaxed) + l.size(), Relaxed);
-        unsafe { System.alloc(l) }
+        unsafe { HEAP.alloc(l) }
     }
 
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         NOW.fetch_sub(l.size(), Relaxed);
-        unsafe { System.dealloc(p, l) }
+        unsafe { HEAP.dealloc(p, l) }
     }
 }
 
@@ -133,7 +136,7 @@ fn with_sound() {
     part("giant, fast, with sound");
     heard(&mut d, "\r\u{8}", 1500);
     part("opening, with sound");
-    for (what, keys) in [("gun", "m\u{8}\u{8}\u{2190}\u{2192}\u{2192}\u{2192}\u{2192}\rp9+++++"), ("rules", "\u{8}\u{8}u\u{2193}\r9"), ("fading", "\u{8}\u{2193}\u{2193}\u{2193}\r9"), ("machines", "\u{8}\u{8}m\u{2193}\u{2193}\u{2193}\r9"), ("adder", "\u{8}\u{8}\u{8}k\u{2191}\u{2191}\r9abc"), ("microscope", "\u{8}\u{8}\u{8}\u{8}\u{8}\u{2192}\u{2192}\ri"), ("drawing", "\u{8}e12345\u{11}9"), ("hunt", "\u{8}\u{8}\u{8}\u{8}2h"), ("puzzle", "\u{8}q\u{2191}\r\rhs\u{11}"), ("a crowd", "\u{8}\u{8}\u{8}\u{8}")] {
+    for (what, keys) in [("gun", "m\u{8}\u{8}\u{2190}\u{2192}\u{2192}\u{2192}\u{2192}\rp9+++++"), ("rules", "\u{8}\u{8}u\u{2193}\r9"), ("fading", "\u{8}\u{2193}\u{2193}\u{2193}\r9"), ("machines", "\u{8}\u{8}m\u{2193}\u{2193}\u{2193}\r9"), ("adder", "\u{8}\u{8}\u{8}k\u{2191}\u{2191}\r9abc"), ("microscope", "\u{8}\u{8}\u{8}\u{8}\u{8}\u{2192}\u{2192}\ri"), ("drawing", "\u{8}e12345\u{11}9"), ("hunt", "\u{8}\u{8}\u{8}\u{8}2h"), ("puzzle", "\u{8}q\u{2191}\r\rhs\u{11}"), ("computer", "\u{8}\u{8}\u{8}\u{8}1c\u{2193}\r"), ("a crowd", "\u{8}\u{8}\u{8}\u{8}")] {
         heard(&mut d, keys, 600);
         println!("  {what}: {:?} {} at {}, loud {}, {:?}", d.page, d.start.name(), d.universe.age(), d.loud, d.say);
         part(&format!("{what}, with sound"));

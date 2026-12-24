@@ -330,3 +330,26 @@ fn what_cant_be_read_stays() {
     assert_eq!(Pack::from_cells(d.puzzling.mine.iter().copied()).population(), 3);
     assert_eq!(Fact::Again(2).short(), "period 2");
 }
+
+/// Every text of a puzzle has room on the screen.
+#[test]
+fn no_text_is_cut_off() {
+    use life_core::{picture::{Face, Picture}, rule::Rule, screens::{numbers, WIDE}};
+    let fits = |t: &str, f: Face| assert!(7 + Picture::width(t, f) <= WIDE, "{t}: {}", Picture::width(t, f));
+    for z in PUZZLES {
+        fits(z.goal, Face::Bold);
+        fits(z.hint, Face::Bold);
+        fits(z.name, Face::Big);
+    }
+    for s in life_core::program::SAMPLES {
+        fits(&format!("{}{}", s.name, s.about), Face::Bold);
+        s.text.lines().for_each(|l| assert!(Picture::width(l, Face::Small) <= 190));
+    }
+    // Birth on no neighbors is refused everywhere.
+    for i in (0..1 << 18u32).filter(|i| i & 1 == 0) {
+        let r = Rule { born: (i & 511) as u16, stays: (i >> 9) as u16, kinds: 2 };
+        fits(&format!("Neighbors: born {}, lives on {}.", numbers(r.born), numbers(r.stays)), Face::Small);
+    }
+    let e = life_core::program::Program::read(&("a = 1\n".repeat(9) + "mmmmmmmmmmmmmmmmmmmmmm = 2")).unwrap_err();
+    fits(&e.to_string(), Face::Bold);
+}

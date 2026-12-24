@@ -57,7 +57,7 @@ impl Sound {
             self.thread = None;
         } else if on && self.thread.is_none() {
             self.seen.1 = now;
-            self.thread = desk.universe.aside(|| Speaker::start(&self.player));
+            self.thread = desk.aside(|| Speaker::start(&self.player));
         }
         let mut band = self.player.band();
         band.hear(on, desk.score, desk.sound);
@@ -117,9 +117,10 @@ mod speaker {
 
     use super::*;
 
-    /// A ring of frames is 16 KB, and the codec's library copies it by value: 84 KB were
-    /// used in an emulator.
-    pub const STACK: usize = 96 * 1024;
+    /// A ring of frames is 16 KB, and the codec's library copies it by value: 69 KB were
+    /// used in an emulator. How the compiler lays out the copies varies from build to build,
+    /// so there is a good piece more.
+    pub const STACK: usize = 88 * 1024;
     /// Blocks of 32 ms that wait at the codec, out of its 15 places.
     const AHEAD: usize = 6;
     const PLACES: usize = 15;
@@ -134,7 +135,7 @@ mod speaker {
         tt.sleep_ms(50).ok();
         codec.set_speaker_volume(VolumeOps::RestoreDefault, None).ok();
         codec.set_headphone_volume(VolumeOps::RestoreDefault, None).ok();
-        let mut ring = Box::new(FrameRing::new());
+        let mut ring = ring();
         codec.resume().ok();
         if !codec.is_running().unwrap_or(false) {
             log::info!("no sound here: the codec doesn't run");
@@ -147,6 +148,10 @@ mod speaker {
         codec.abort().ok();
         codec.power_off().ok();
     }
+
+    /// Apart, because it is made on the stack first and would stay there.
+    #[inline(never)]
+    fn ring() -> Box<FrameRing> { Box::new(FrameRing::new()) }
 
     /// Hand over what is missing, all in one go: the ring is copied each time.
     #[inline(never)]

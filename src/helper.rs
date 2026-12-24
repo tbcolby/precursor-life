@@ -37,6 +37,9 @@ mod xous_side {
     /// looked at when the thread is gone.
     const MARK: usize = 0x6c69_6665;
     const MARKS: usize = 64;
+    /// A stack as small as this gets pages of its own. In the heap it would lie in the way
+    /// of something large; these go back when the thread is gone.
+    const TINY: usize = 2 * PAGE;
 
     pub struct Helper {
         tid: TID,
@@ -44,6 +47,10 @@ mod xous_side {
         layout: Layout,
         done: Arc<AtomicBool>,
     }
+
+    // SAFETY: the piece belongs to whoever has the helper, and nobody looks into it before
+    // the thread is gone.
+    unsafe impl Send for Helper {}
 
     type Work = Box<dyn FnOnce() + Send>;
 
@@ -66,12 +73,34 @@ mod xous_side {
         }
     }
 
+    /// Null if there is no room.
+    fn take(layout: Layout) -> *mut u8 {
+        if layout.size() > TINY {
+            // SAFETY: the size isn't zero.
+            return unsafe { alloc(layout) };
+        }
+        let flags = xous::MemoryFlags::R | xous::MemoryFlags::W;
+        xous::map_memory(None, None, layout.size(), flags).map_or(std::ptr::null_mut(), |mut m| m.as_mut_ptr())
+    }
+
+    /// # Safety
+    /// It came from `take` with the same layout, and nobody uses it any more.
+    unsafe fn give_back(at: *mut u8, layout: Layout) {
+        if layout.size() > TINY {
+            // SAFETY: see above.
+            unsafe { dealloc(at, layout) };
+        // SAFETY: see above.
+        } else if let Ok(pages) = unsafe { MemoryRange::new(at as usize, layout.size()) } {
+            // SAFETY: see above.
+            unsafe { xous::unmap_memory(pages) }.ok();
+        }
+    }
+
     impl Helper {
         /// None if there is no room for it.
         pub fn start(stack: usize, work: impl FnOnce() + Send + 'static) -> Option<Self> {
             let layout = Layout::from_size_align(stack.next_multiple_of(PAGE), PAGE).ok()?;
-            // SAFETY: the size isn't zero.
-            let at = unsafe { alloc(layout) };
+            let at = take(layout);
             if at.is_null() {
                 return None;
             }
@@ -95,7 +124,7 @@ mod xous_side {
                     // SAFETY: no thread began, so both are still ours alone.
                     unsafe {
                         drop(Box::from_raw(work));
-                        dealloc(at, layout);
+                        give_back(at, layout);
                     }
                     None
                 }
@@ -114,7 +143,7 @@ mod xous_side {
                 if (0..MARKS).any(|i| (self.stack as *const usize).add(i).read_volatile() != MARK) {
                     log::error!("a helper needed more than its stack of {} bytes", self.layout.size());
                 }
-                dealloc(self.stack, self.layout);
+                give_back(self.stack, self.layout);
             }
         }
     }

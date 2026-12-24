@@ -14,6 +14,10 @@ mod sound;
 use num_traits::{FromPrimitive, ToPrimitive};
 use precursor_appkit::{app as kit, keys, pump, rng};
 
+/// See [`life_core::small`].
+#[global_allocator]
+static HEAP: life_core::small::Small = life_core::small::Small::new();
+
 /// xous-names server name. Any unique string; NOT the GAM app name.
 const SERVER_NAME: &str = "_Life_";
 

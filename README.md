@@ -4,6 +4,10 @@ Conway's Game of Life for [Precursor](https://precursor.dev) on the Xous OS: a u
 
 Status: builds against xous-core without warnings, clippy-clean, host tests pass (`cd core && cargo test --release`). It has run on the real Xous in an emulator of the device, the page for files too, with a small network inside the emulator. **It has never run on a real device.** What changed when: [CHANGELOG.md](CHANGELOG.md).
 
+![Eight of its pages: the film, the snowflake of the day, the library, another rule, the adder made of gliders, a puzzle, the computer made of cells and a program for it](docs/pages.png)
+
+Pictures from the code that draws the screen, on a computer.
+
 ## What it does
 
 - **It opens with a film**: five cells and one rule, and then the camera pulls back, and back, to 5,242,880 copies and about a billion living cells. None of it is a recording: press Enter and go anywhere in it. After that come a snowflake (today's, the same on every device with its clock set), a random soup, ten classic patterns, and your own drawing. Left and Right choose.
@@ -13,6 +17,7 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 - **Files**: RLE, .cells and .mc (macrocell), in and out, through a small web page in your own network. A damaged file is refused with a sentence that says what is wrong with it. `S` keeps what you see on your own shelf.
 - **Other rules**: `U` shows 21 of them, alive, and lets you make your own: with how many neighbors a cell is born and lives on, and whether it fades before it goes. Worlds can be endless, a board with walls, a ring, or wrapped with or without a twist (`W`).
 - **Machines**: press `K`. Logic made of gliders: gates, a clock and an adder whose switches you turn while it runs, and a bench to take them apart and wire your own.
+- **A computer made of cells**: press `C`. 3,953 cells of wire hold a memory for four numbers, an adder and decisions, and work out a program you type. `Z` shows each light on its way.
 - **Puzzles**: press `Q`. Twelve of them, from four cells that stand still to seven that go on for 5,000 generations. Any solution counts, also one nobody thought of.
 - **The hunt**: press `H` and leave the device on the table. It runs small random boards one after the other and keeps everything that beats or flies.
 - **Sound**: press `P` and the universe plays. A line goes over the sky, and what lives under it sounds like small bells, high above and low below, over a slow heartbeat. It is off until you ask for it, and never louder or faster than you set it.
@@ -34,6 +39,7 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | `M` | The library (`/` does the same) |
 | | `U` | Other rules |
 | | `K` | Machines made of gliders |
+| | `C` | The computer |
 | | `Q` | Puzzles |
 | | `H` | The hunt |
 | | `P` | Watch it, with sound |
@@ -83,6 +89,15 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | `T`, Space | Turn |
 | | `D` `U` | Take away, undo |
 | | Enter | Run it |
+| The computer | ↑ ↓, Enter | Choose a program, run it |
+| | `E` | Change it: it becomes your own |
+| | Space, `.` | Stop and go, one generation |
+| | `1` to `9`, `+` `-` | How fast |
+| | `Z` `X`, arrows | Closer, all of it, look around |
+| | `R` | Again |
+| Your program | letters, Enter, arrows | Type |
+| | F1 | Run it |
+| | F4 | Back |
 | A puzzle | arrows, Enter | Move; put a cell or take it away |
 | | F1 | Run it |
 | | `H`, then `S` | A hint, one way to do it |
@@ -110,7 +125,7 @@ Fast flashing of a large area can cause seizures, and Life can flash. Every pict
 
 Eight volumes and six tempos, from one and a half steps a second to six. The volume is the largest sample there can be, and the tempo is that of the line, not of the universe: at 320 generations a second it is as calm as at one. Tests hold it to both. It plays wherever something is alive on the screen, and is silent while you draw, look through the microscope or have the page for files open, and when the universe stands still. How loud it is in your room also depends on the device: begin softly with headphones.
 
-The thread that plays needs a tenth of a megabyte, and gets it out of what the app already has. A pattern that needs that much itself goes first: the sound switches itself off and says so.
+The thread that plays needs 88 KB, and gets it out of what the app already has. A pattern that needs that much itself goes first: the sound switches itself off and says so.
 
 ## Storage
 
@@ -121,6 +136,7 @@ PDDB dictionary `life`:
 - `looks`: night or day.
 - `sound`: volume and tempo, as JSON with a `version`. Not whether it is on: it never is when Life opens.
 - `machine`: the machine you wired, one part on a line.
+- `program`: the program you typed, as text.
 - `puzzles`: for each puzzle your cells and the fewest it was solved with, as JSON with a `version`.
 - `hunt`: the number of boards and up to 48 finds, each with one of its kind as RLE; JSON with a `version`.
 - `rule`: the rule you made last, such as `B3/S23` or `B2/S/3`.
@@ -133,6 +149,18 @@ What can't be read is left alone, and the app says so when it can't save because
 `G` (F1 in the library) opens a web page at an address with a random word in it, for others in the same network. It gives out the pattern as it is now, and takes one file. It is plain HTTP: whoever can listen to your network can read along. It is there only while its page is on the screen, and shuts when a file has come in or you go back. Nothing else in Life uses the network.
 
 Read: RLE with up to eight kinds of cells, .cells and .mc with two, up to 32 KB, for rules that count eight neighbors (`B36/S23`, `23/36`, `B2/S/3`). A .cells file from here has a line `!Rule:` if it isn't for Life. Comments are not kept, only the name. An .mc file may hold more cells than anybody could list; it still leaps, but it can't be drawn in.
+
+## The computer's language
+
+```
+b = 1             all four names (a b c d) begin at 0
+loop              all below this line again and again
+c = a + b - 7     names and numbers up to 8191, plus and minus
+if c > 100 then a = 0     also >= < <=
+# a remark
+```
+
+Up to 14 lines of 30 letters. Past 8191 a number goes on at -8192. There is no `*`: the samples show how to multiply, divide and take a root by adding. Life reads the program and puts its bits on the ends of nine wires; the memory, the adder, the sum and `if` are cells.
 
 ## Limitations
 
@@ -161,6 +189,9 @@ core/src/hash.rs       the engine for order: HashLife in a fixed amount of memor
 core/src/grid.rs       the engine for cells that fade
 core/src/rule.rs       births, survivors, kinds of cells
 core/src/machines.rs   logic made of gliders: parts, the lattice, those built in
+core/src/wire.rs       cells that are wire, and lights on them
+core/src/computer.rs   the computer: where its wires are (computer.rle), and its tape
+core/src/program.rs    its language, and what goes on the tape
 core/src/puzzles.rs    twelve puzzles, and what decides them
 core/src/hunt.rs       random boards, and what is left of them
 core/src/worlds.rs     rules worth a look (worlds.txt)
@@ -178,7 +209,9 @@ core/src/away.rs       the web page for files, without sockets
 core/src/sound.rs      what is seen as a score, and the score as samples
 core/src/desk.rs       pages, keys, speed, what is kept
 core/src/desk/play.rs  the pages of puzzles and hunt
-core/src/screens.rs    every page
+core/src/desk/compute.rs   the pages of the computer
+core/src/screens.rs    every page, those of the computer in screens/wires.rs
+core/src/small.rs      a place of their own for small pieces of memory
 core/src/{pack,rle,starts,patterns,best,pulse,say,font,picture}.rs
 core/tests/            engines against a plain one, old saves, random keys, flashing, memory
 src/main.rs, app.rs    GAM registration, pump, painting

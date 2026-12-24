@@ -20,6 +20,9 @@ use crate::starts::Start;
 use crate::view::{self, Style};
 use crate::worlds;
 
+/// The computer made of cells.
+mod wires;
+
 pub const WIDE: i32 = 336; // lint-allow(hardcoded-screen): width of the layout; the shell sizes the picture from the canvas
 const LEFT: i32 = 8;
 const RIGHT: i32 = WIDE - 8;
@@ -33,6 +36,9 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
             turn(p, 0);
         }
         return;
+    }
+    if matches!(d.page, Page::Programs | Page::Compute | Page::Type) {
+        return wires::page(d, p);
     }
     let style = Style { night: d.night, trail: d.trailing && d.page != Page::Draw, grid: d.page == Page::Draw };
     let seen = view::draw(p, &d.universe, &d.eye, SKY, style, &mut d.trail);
@@ -87,7 +93,7 @@ pub fn draw<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         Page::Puzzles => puzzles(d, p),
         Page::Place => place(d, p),
         Page::Hunt => hunt(d, p),
-        Page::Draw | Page::Keys => editor(d, p),
+        _ => editor(d, p),
     }
     if d.night {
         turn(p, SKY);
@@ -504,13 +510,24 @@ fn rules<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
 }
 
 /// `with 3 or 6 neighbors`: what a row of digits says.
-fn numbers(mask: u16) -> String {
-    let all: Vec<String> = (0..9).filter(|n| mask >> n & 1 == 1).map(|n| n.to_string()).collect();
+pub fn numbers(bits: u16) -> String {
+    // Up to three are listed. Of more, those in a row become "2-5".
+    let few = bits.count_ones() <= 3;
+    let (mut all, mut n) = (Vec::new(), 0);
+    while n < 9 {
+        let run = (bits >> n).trailing_ones();
+        match run {
+            0 => {}
+            _ if run == 1 || few => all.extend((n..n + run).map(|i| i.to_string())),
+            _ => all.push(format!("{n}-{}", n + run - 1)),
+        }
+        n += run + 1;
+    }
     match all.split_last() {
         None => "never".into(),
-        Some(_) if all.len() == 9 => "always".into(),
+        Some(_) if bits == 0x1ff => "always".into(),
         Some((one, [])) => format!("with {one}"),
-        Some((last, rest)) => format!("with {} or {last}", rest.join(", ")),
+        Some((last, rest)) => format!("with {} or {last}", rest.join(if few { ", " } else { "," })),
     }
 }
 
@@ -591,7 +608,7 @@ fn answer<S: Shelf>(d: &Desk<S>) -> String {
     let asked = if sum { used.iter().map(|i| on(*i).to_string()).collect::<Vec<_>>().join(" + ") } else { used.iter().map(|i| format!("{} is {}", (b'A' + *i as u8) as char, on(*i))).collect::<Vec<_>>().join(", ") };
     match d.answer_in() {
         0 if lamps.is_empty() => format!("{asked}. It has no lamp."),
-        0 if sum => format!("{asked} = {lamps}{}", if lamps.starts_with('1') { format!(", in binary: {}", u8::from_str_radix(&lamps, 2).unwrap_or(0)) } else { String::new() }),
+        0 if sum => format!("{asked} = {lamps}{}", if lamps.starts_with('1') { format!(", binary for {}", u8::from_str_radix(&lamps, 2).unwrap_or(0)) } else { String::new() }),
         0 => format!("{asked}: {lamps}"),
         n => format!("{asked}: wait, the news flies {} more.", commas(n)),
     }
@@ -656,7 +673,10 @@ fn puzzles<S: Shelf>(d: &Desk<S>, p: &mut Picture) {
     p.text(LEFT, SKY + 5, Face::Big, Ink::Dark, z.name);
     p.text(LEFT, SKY + 27, Face::Bold, Ink::Dark, z.goal);
     let how = if z.most == 1 { "One cell is yours to put, inside the dotted frame.".into() } else { format!("Up to {} cells are yours to put, inside the dotted frame.", z.most) };
-    p.text(LEFT, SKY + 40, Face::Small, Ink::Dark, &how);
+    match &d.say {
+        Some((s, _)) => p.text(LEFT, SKY + 40, Face::Bold, Ink::Dark, s),
+        None => p.text(LEFT, SKY + 40, Face::Small, Ink::Dark, &how),
+    };
     hints(p, "\u{2191} \u{2193} choose   Enter try it", "Backspace back");
 }
 
@@ -864,7 +884,10 @@ fn show<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
     };
     let mid = WIDE / 2;
     p.middle(mid, SKY + 9, Face::Big, Ink::Dark, name);
-    p.middle(mid, SKY + 31, Face::Small, Ink::Dark, &about);
+    match &d.say {
+        Some((s, _)) => p.middle(mid, SKY + 31, Face::Bold, Ink::Dark, s),
+        None => p.middle(mid, SKY + 31, Face::Small, Ink::Dark, &about),
+    };
     // An arrow at each side, and where in the round this one is.
     for k in 0..8 {
         for x in [10 + k, WIDE - 11 - k] {
@@ -876,8 +899,8 @@ fn show<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         let (x, y) = (mid - n * 5 + i * 10 + 5, SKY + 50);
         if i == d.choice as i32 { p.disc(x, y, 3, Ink::Dark) } else { p.fill(area(x, y, 2, 2), Ink::Dark) }
     }
-    let a = if blank { "Enter draw" } else { "Enter watch it closely" };
-    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw{}", if d.start_is_blank() { "" } else { "   P with sound" }), "Q puzzles   H hunt   M library   K machines   ? all keys");
+    let a = if blank { "Enter draw" } else { "Enter watch closely" };
+    hints(p, &format!("{a}   \u{2190} \u{2192} next   E draw{}   ? all keys", if d.start_is_blank() { "" } else { "   P sound" }), "Q puzzles   H hunt   M library   K machines   C computer");
     // The film has captions.
     if d.start == Start::Film {
         let text = match FILM.scene(d.shown).2 {
@@ -960,8 +983,8 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
     ("World", &[
         ("U", "other rules, and make your own"),
         ("K", "machines made of gliders: logic, and an adder"),
-        ("Q", "puzzles"),
-        ("H", "the hunt: it looks for things that beat"),
+        ("C", "a computer made of cells, and your programs"),
+        ("Q H", "puzzles; the hunt for things that beat"),
         ("W", "edges: none, touching, walls, ring, twisted"),
         ("E", "draw"),
         ("I", "the microscope: what is on the board?"),

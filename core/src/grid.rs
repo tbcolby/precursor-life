@@ -46,8 +46,14 @@ fn put(to: &mut [Rows; LAYERS], (x, y): (i32, i32)) -> bool {
     inside
 }
 
-fn packed(all: &[Rows; LAYERS]) -> Pack {
-    let mut out = Vec::new();
+/// `None` if it takes more than `most` blocks. Counted first: a full world is a lot.
+fn packed(all: &[Rows; LAYERS], most: usize) -> Option<Pack> {
+    let any = |rows: &[[u32; WORDS]]| (0..WORDS).map(|x| rows.iter().fold(0, |a, r| a | r[x]).to_le_bytes().iter().filter(|b| **b != 0).count()).sum::<usize>();
+    let n = all.iter().flat_map(|l| l.chunks(8)).map(any).sum();
+    if n > most {
+        return None;
+    }
+    let mut out = Vec::with_capacity(n);
     for (l, rows) in all.iter().enumerate() {
         for (y, rows) in rows.chunks(8).enumerate() {
             for x in 0..WIDE / 8 {
@@ -58,7 +64,7 @@ fn packed(all: &[Rows; LAYERS]) -> Pack {
             }
         }
     }
-    Pack::from_blocks(out)
+    Some(Pack::from_blocks(out))
 }
 
 /// Cells of all layers in any order. `None` if one is outside.
@@ -66,7 +72,7 @@ pub fn gather(cells: impl Iterator<Item = (i32, i32)>) -> Option<Pack> {
     let mut all = empty();
     let mut inside = true;
     cells.for_each(|c| inside &= put(&mut all, c));
-    inside.then(|| packed(&all))
+    if inside { packed(&all, usize::MAX) } else { None }
 }
 
 fn empty() -> Box<[Rows; LAYERS]> { vec![[[0; WORDS]; HIGH as usize]; LAYERS].try_into().unwrap_or_else(|_| unreachable!()) }
@@ -97,7 +103,10 @@ impl Grid {
         g
     }
 
-    pub fn pack(&self) -> Pack { packed(&self.now) }
+    pub fn pack(&self) -> Pack { self.pack_within(usize::MAX).unwrap_or_default() }
+
+    /// `None` if it takes more than `most` blocks.
+    pub fn pack_within(&self, most: usize) -> Option<Pack> { packed(&self.now, most) }
 
     /// Give back one of the two halves while `make` runs, the one further up in the memory:
     /// only the present counts between two generations.

@@ -131,6 +131,8 @@ fn keep_the_saves_of_this_version() {
     (0..900).for_each(|_| _ = d.tick());
     keys(&mut d, &format!("{BACK}q\r\r{RIGHT}\r{DOWN}\r{LEFT}\r\u{11}"));
     (0..60).for_each(|_| _ = d.tick());
+    // A program.
+    keys(&mut d, &format!("{}c{UP}\ra = 20\rloop\rb = b + a\u{14}", BACK.to_string().repeat(9)));
     let to = format!("tests/saves/{}", env!("CARGO_PKG_VERSION"));
     std::fs::create_dir_all(&to).unwrap();
     m.all.borrow().iter().for_each(|(k, b)| std::fs::write(format!("{to}/{k}"), b).unwrap());
@@ -153,6 +155,7 @@ fn everything_kept_by_later_ones_opens() {
         (kept!("0.7.0", "best"), kept!("0.7.0", "drawing"), kept!("0.7.0", "looks"), kept!("0.7.0", "cells.txt")),
         (kept!("0.8.0", "best"), kept!("0.8.0", "drawing"), kept!("0.8.0", "looks"), kept!("0.8.0", "cells.txt")),
         (kept!("0.9.0", "best"), kept!("0.9.0", "drawing"), kept!("0.9.0", "looks"), kept!("0.9.0", "cells.txt")),
+        (kept!("0.10.0", "best"), kept!("0.10.0", "drawing"), kept!("0.10.0", "looks"), kept!("0.10.0", "cells.txt")),
         (kept!("0.6.0", "best"), kept!("0.6.0", "drawing"), kept!("0.6.0", "looks"), kept!("0.6.0", "cells.txt")),
     ] {
         let d = desk(&with(&[("best", best), ("drawing", drawing), ("looks", looks)]));
@@ -199,12 +202,13 @@ fn the_rules_of_earlier_ones_open() {
     rules_open(&files!("0.7.0"));
     rules_open(&files!("0.8.0"));
     rules_open(&files!("0.9.0"));
+    rules_open(&files!("0.10.0"));
 }
 
 /// From 0.7 on there is how you like the sound.
 #[test]
 fn the_sound_of_earlier_ones_opens() {
-    for sound in [&include_bytes!("saves/0.7.0/sound")[..], include_bytes!("saves/0.8.0/sound"), include_bytes!("saves/0.9.0/sound")] {
+    for sound in [&include_bytes!("saves/0.7.0/sound")[..], include_bytes!("saves/0.8.0/sound"), include_bytes!("saves/0.9.0/sound"), include_bytes!("saves/0.10.0/sound")] {
         let d = desk(&with(&[("sound", sound)]));
         assert_eq!((d.loud, d.sound.volume, d.sound.tempo), (false, 4, 2));
     }
@@ -213,7 +217,7 @@ fn the_sound_of_earlier_ones_opens() {
 /// From 0.8 on there is a machine you wired.
 #[test]
 fn the_machines_of_earlier_ones_open() {
-    for machine in [&include_bytes!("saves/0.8.0/machine")[..], include_bytes!("saves/0.9.0/machine")] {
+    for machine in [&include_bytes!("saves/0.8.0/machine")[..], include_bytes!("saves/0.9.0/machine"), include_bytes!("saves/0.10.0/machine")] {
         let mut d = desk(&with(&[("machine", machine)]));
         assert_eq!(d.wires.parts.len(), 7);
         assert_eq!(d.wires.text().as_bytes(), machine);
@@ -225,15 +229,26 @@ fn the_machines_of_earlier_ones_open() {
 /// From 0.9 on there are puzzles you solved, and what the hunt found.
 #[test]
 fn the_finds_of_earlier_ones_open() {
-    let mut d = desk(&with(&[("puzzles", include_bytes!("saves/0.9.0/puzzles")), ("hunt", include_bytes!("saves/0.9.0/hunt"))]));
-    assert_eq!((d.puzzling.solved(), d.puzzling.tried(0).map(|t| t.cells)), (1, Some(4)));
-    let (boards, kinds) = (d.hunting.bag.boards, d.hunting.bag.finds.len());
-    assert!(boards > 500 && kinds >= 4, "{boards} {kinds}");
-    keys(&mut d, "q\r");
-    assert_eq!(d.puzzling.mine.len(), 4);
-    keys(&mut d, &format!("{BACK}{BACK}h{DOWN}"));
-    assert_eq!((d.page, d.hunting.at), (Page::Hunt, 1));
-    assert!(d.universe.population() > 0);
+    for (puzzles, hunt) in [(&include_bytes!("saves/0.9.0/puzzles")[..], &include_bytes!("saves/0.9.0/hunt")[..]), (include_bytes!("saves/0.10.0/puzzles"), include_bytes!("saves/0.10.0/hunt"))] {
+        let mut d = desk(&with(&[("puzzles", puzzles), ("hunt", hunt)]));
+        assert_eq!((d.puzzling.solved(), d.puzzling.tried(0).map(|t| t.cells)), (1, Some(4)));
+        let (boards, kinds) = (d.hunting.bag.boards, d.hunting.bag.finds.len());
+        assert!(boards > 500 && kinds >= 4, "{boards} {kinds}");
+        keys(&mut d, "q\r");
+        assert_eq!(d.puzzling.mine.len(), 4);
+        keys(&mut d, &format!("{BACK}{BACK}h{DOWN}"));
+        assert_eq!((d.page, d.hunting.at), (Page::Hunt, 1));
+        assert!(d.universe.population() > 0);
+    }
+}
+
+/// From 0.10 on there is a program.
+#[test]
+fn the_program_of_earlier_ones_opens() {
+    let mut d = desk(&with(&[("program", include_bytes!("saves/0.10.0/program"))]));
+    assert_eq!(d.computing.yours, "a = 20\nloop\nb = b + a");
+    keys(&mut d, &format!("c{UP}\r"));
+    assert_eq!((d.page, d.typed()), (Page::Compute, None));
 }
 
 fn rules_open(files: &[(&str, &[u8])]) {
@@ -915,6 +930,9 @@ fn random_keys_6() { mash(36, "uuu\r\r\r\r 012345678eEw 9frn\u{8}\u{8}\u{2190}\u
 fn random_keys_7() { mash(37, "pppp\r\r\r  ud9wi\u{8}\u{8}\u{2190}\u{2191}\u{2192}\u{2192}\u{2193}\u{2193}+-?rl", 9) }
 #[test]
 fn random_keys_8() { mash(38, "qqqhhh\r\r\r  9lrcsS\u{11}\u{11}wi\u{8}\u{8}\u{8}\u{2190}\u{2191}\u{2192}\u{2192}\u{2193}\u{2193}+-?p,", 9) }
+
+#[test]
+fn random_keys_9() { mash(39, "cccc\r\r\re  9rzx1a=b+3.\u{11}\u{11}\u{14}\u{14}\u{8}\u{8}\u{2190}\u{2191}\u{2192}\u{2193}\u{2193}+-?qh", 9) }
 
 #[test]
 fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0l+\u{8}\u{2192}", 3) }

@@ -1,5 +1,17 @@
 # Changes
 
+## 0.10.0: A computer made of cells
+
+- **A computer that runs a program you type.** Press `C`. 3,953 cells of wire, and one rule for all of them: a cell lights up if one or two of its neighbors did (the rule is WireWorld, by Brian Silverman). The lights are the ones of binary numbers. Four numbers go round and round in a loop of wire, which is the memory; one adder, a place for the sum and the decisions of `if` are made of the same cells. Only the program comes from outside, as lights put in at the ends of nine wires, like a punched tape. All that is computed is computed by the cells.
+- **Eight programs, and yours.** Counting, Fibonacci, a product, squares, the common divisor of two numbers, a division, a square root. `E` changes any of them or begins your own: four names, whole numbers up to 8191, plus, minus, `if`, and a `loop`. A line that is wrong is named, with what is wrong with it. Yours is kept by itself. `Z` goes close enough to see each light run.
+- Checked with 2,000 random programs, each run by the cells and by plain arithmetic, with the same results. In the emulator, at one instruction a cycle, it is 11,000 generations a second, and 15,000 at speed 9; a number has 14 bits, a bit takes 42 generations, so that is about 25 numbers a second through the adder. The real device will be slower.
+- **Fixed: each use of the page for files kept 48 KB for good.** Since 0.5. The network takes up to 20 seconds to let go of a connection, and Life forgot the thread that waited for it. After four files it had 488 KB in all instead of 360. Now a tiny thread waits, the large one goes at once, and the page shuts at once too.
+- **Fixed: work lost without a word when the storage is full.** Seven ways to leave a page saved nothing and didn't say so. Now each says it, on the page you land on.
+- **Less memory at the worst moment, counted again with more in it.** Pages handed out by Xous in the emulator, on top of the 80 KB from before Life begins: at most 284 KB, with the adder, the computer, puzzles, the hunt, a crowded world and the film with sound, and 280 with the page for files in a network, four times in a row, leaving Life and coming back in between. What 0.8 said (272) had left out the adder with sound, which took 336. Small things have a place of their own in memory now, so they don't cut the large gaps in two, and the thread for sound needs 69 KB of its stack instead of 86.
+- For who sees Life for the first time: the film says the whole rule, also that a cell dies. No key is offered that does nothing. Four hints in the puzzles were cut off at the edge, and so were the longest rules.
+- Long random runs: 3,200 worlds with every sort of edge and 1,000 endless boards, under random rules, all as the plain way has them.
+- Everything from 0.1 to 0.9 opens.
+
 ## 0.9.0: Puzzles and hunts
 
 - **Twelve puzzles.** Press `Q`. A dotted frame, a few cells to put in it, and something to bring about: four that stand still, one straw too many, stop the glider, turn it, dam the stream of a gun, make seven cells last for 5,000 generations. `F1` runs it, and it is judged by what happens: a solution nobody thought of counts. `H` gives a hint, and after that `S` shows one way, which doesn't count as yours. Your cells and the fewest you needed are kept.

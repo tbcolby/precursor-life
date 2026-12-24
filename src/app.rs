@@ -12,7 +12,7 @@ use precursor_appkit::rng::Trng;
 use precursor_appkit::screen::Screen;
 use precursor_appkit::store::Store;
 
-use crate::door::{Door, Network};
+use crate::door::{self, Door, Network};
 use crate::sound::Sound;
 
 pub use life_core::desk::Action;
@@ -116,6 +116,7 @@ impl App {
     /// Open or shut the door as the page says, and hear what goes on there. True if
     /// there is something new to draw.
     fn see_to_the_door(&mut self) -> bool {
+        door::see_off();
         if self.desk.page != Page::Door {
             self.door = None;
             return false;

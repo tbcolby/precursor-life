@@ -41,6 +41,8 @@ const MACHINE: &str = "machine";
 const MINE: &str = "mine";
 const TOO_BIG: &str = "That is too big for the memory here.";
 
+/// The computer made of cells.
+mod compute;
 /// Puzzles and the hunt.
 mod play;
 
@@ -96,7 +98,7 @@ pub struct Film(&'static [(u32, u64, i8, &'static str)]);
 pub const FILM: Film = Film(&[
     (10, 0, 6, "Five cells."),
     (20, 1, 6, "Three around an empty place: one is born."),
-    (16, 2, 5, "With two or three neighbors a cell lives on."),
+    (16, 2, 5, "With two or three neighbors it lives on. Else it dies."),
     (12, 4, 3, "That is the whole rule."),
     (12, 4, 1, "Nobody steers it."),
     (12, 4, -1, "And it isn't alone."),
@@ -183,6 +185,12 @@ pub enum Page {
     Place,
     /// Looking for things that beat.
     Hunt,
+    /// Programs for the computer made of cells.
+    Programs,
+    /// One of them at work.
+    Compute,
+    /// Type your own.
+    Type,
 }
 
 /// What a rule on that page begins with.
@@ -314,6 +322,8 @@ pub struct Desk<S: Shelf> {
     pub at: usize,
     /// F2 was pressed once: the next one takes the thing off the shelf.
     pub sure: bool,
+    /// See the method of this name.
+    trouble: Option<&'static str>,
     /// The name that is being typed.
     pub name: String,
     /// The door: its address, or why it can't be opened. `None` until the shell says so.
@@ -372,6 +382,7 @@ pub struct Desk<S: Shelf> {
     wires_before: Vec<Machine>,
     pub puzzling: play::Puzzling,
     pub hunting: play::Hunting,
+    pub computing: compute::Computing,
 }
 
 impl<S: Shelf> Desk<S> {
@@ -405,6 +416,7 @@ impl<S: Shelf> Desk<S> {
             Err(Refused) => (Mine::default(), false),
         };
         let (puzzling, hunting) = (play::Puzzling::load(&shelf), play::Hunting::load(&shelf));
+        let computing = compute::Computing::load(&shelf);
         let looks = shelf.read(LOOKS).ok().flatten().and_then(|b| serde_json::from_slice::<Looks>(&b).ok());
         let mut d = Self {
             shelf,
@@ -454,6 +466,7 @@ impl<S: Shelf> Desk<S> {
             hits: Vec::new(),
             at: 0,
             sure: false,
+            trouble: None,
             name: String::new(),
             door: None,
             visited: false,
@@ -490,6 +503,7 @@ impl<S: Shelf> Desk<S> {
             wires_before: Vec::new(),
             puzzling,
             hunting,
+            computing,
         };
         match d.shelf.read(RULE) {
             Ok(None) => {}
@@ -543,11 +557,12 @@ impl<S: Shelf> Desk<S> {
     /// Is [`tick`](Self::tick) needed?
     pub fn playing(&self) -> bool {
         match self.page {
-            Page::Show | Page::Library | Page::Rules | Page::Make | Page::Machines => self.quiet < REST,
+            Page::Show | Page::Library | Page::Rules | Page::Make | Page::Machines | Page::Programs => self.quiet < REST,
             Page::Sound | Page::Hunt => true,
             Page::Run => self.goal.is_some() || (!self.paused && !self.stuck) || self.say.is_some(),
             Page::Draw | Page::Bench | Page::Puzzles | Page::Place => self.say.is_some(),
-            Page::Keys | Page::Leap | Page::Name => false,
+            Page::Compute => !self.paused || self.say.is_some(),
+            Page::Keys | Page::Leap | Page::Name | Page::Type => false,
             // Somebody may be at the door.
             Page::Door => true,
             Page::Scope => self.census.as_ref().is_some_and(|c| !c.done) || self.say.is_some(),
@@ -662,6 +677,11 @@ impl<S: Shelf> Desk<S> {
                 self.work();
             }
             Page::Hunt => self.hunt(),
+            Page::Programs => {
+                self.quiet += 1;
+                self.compute();
+            }
+            Page::Compute if !self.paused => self.compute(),
             Page::Scope => {
                 if self.census.as_mut().is_some_and(|c| !c.done && c.work(SLICE)) {
                     self.see_kind();
@@ -740,10 +760,45 @@ impl<S: Shelf> Desk<S> {
         if new && self.keep_best {
             if let Ok(b) = serde_json::to_vec(&self.best) {
                 if self.shelf.write(BEST, &b).is_err() {
-                    self.say("The record couldn't be saved.");
+                    self.trouble("The record couldn't be saved.");
                 }
             }
         }
+    }
+
+    /// Something couldn't be saved. That is said on whatever page the key leads to.
+    fn trouble(&mut self, text: &'static str) {
+        self.say(text);
+        self.trouble = Some(text);
+    }
+
+    /// See [`Universe::aside`]. All that stays for long and came after the engine moves
+    /// too: one piece in the middle makes two gaps of the large one.
+    pub fn aside<T>(&mut self, make: impl FnOnce() -> T) -> T {
+        let mut universe = std::mem::take(&mut self.universe);
+        let made = universe.aside(|| {
+            self.settle();
+            make()
+        });
+        self.universe = universe;
+        made
+    }
+
+    /// Move what is kept into the smallest gaps there are in memory.
+    fn settle(&mut self) {
+        fn again<T: Clone>(it: &mut T) { *it = it.clone(); }
+        again(&mut self.hunting.bag.finds);
+        self.puzzling.settle();
+        again(&mut self.computing.yours);
+        again(&mut self.wires);
+        again(&mut self.wires_before);
+        self.drawing.iter_mut().map(|d| &mut d.0).chain(self.undo.iter_mut()).for_each(Pack::settle);
+        again(&mut self.mine.all);
+        // The text of a large file would need a gap of its own.
+        if !matches!(self.start, Start::Mine(_, What::Tree(_))) {
+            again(&mut self.start);
+        }
+        again(&mut self.hits);
     }
 
     pub fn say(&mut self, text: impl Into<String>) { self.say = Some((text.into(), SAY)); }
@@ -882,6 +937,8 @@ impl<S: Shelf> Desk<S> {
     /// Something that only the quadtree can hold.
     fn again_tree(&mut self, text: Rc<str>) {
         self.world = 0;
+        self.universe.clear();
+        self.settle();
         if !self.universe.begin_with(Rc::new(move |room| files::tree(&text, room))) {
             self.too_big();
         }
@@ -1030,7 +1087,7 @@ impl<S: Shelf> Desk<S> {
         if self.page == Page::Sound && self.keep_sound {
             let kept = serde_json::to_vec(&self.sound).is_ok_and(|b| self.shelf.write(SOUND, &b).is_ok());
             if !kept {
-                self.say("This couldn't be saved.");
+                self.trouble("This couldn't be saved.");
             }
         }
     }
@@ -1155,9 +1212,9 @@ impl<S: Shelf> Desk<S> {
     fn own_changed(&mut self) {
         self.show_rule(Page::Make);
         if !self.keep_rule {
-            self.say("Not saved: the rule that is kept can't be read.");
+            self.trouble("Not saved: the rule that is kept can't be read.");
         } else if self.shelf.write(RULE, self.own.text().as_bytes()).is_err() {
-            self.say("Your rule couldn't be saved.");
+            self.trouble("Your rule couldn't be saved.");
         }
     }
 
@@ -1298,9 +1355,9 @@ impl<S: Shelf> Desk<S> {
         self.on_the_bench();
         let text = self.wires.text();
         if !self.keep_wires {
-            self.say("Not saved: the machine that is kept can't be read.");
+            self.trouble("Not saved: the machine that is kept can't be read.");
         } else if self.shelf.write(MACHINE, text.as_bytes()).is_err() {
-            self.say("Your machine couldn't be saved.");
+            self.trouble("Your machine couldn't be saved.");
         } else if let Some(i) = self.part().filter(|i| self.wires.runs_into(*i)) {
             let s = if self.wires.parts[i].is_gun() { "Its gliders run into another part." } else { "Gliders run into it from the side." };
             self.say(s);
@@ -1780,6 +1837,7 @@ impl<S: Shelf> Desk<S> {
             Key::Char('k' | 'K') => self.show_machine(),
             Key::Char('q' | 'Q') => self.show_puzzle(),
             Key::Char('h' | 'H') => self.open_hunt(),
+            Key::Char('c' | 'C') => self.open_programs(),
             Key::Char('i' | 'I') if !self.start_is_blank() => {
                 self.home = Page::Show;
                 (self.page, self.goal, self.speed) = (Page::Run, None, USUAL);
@@ -1812,6 +1870,15 @@ impl<S: Shelf> Desk<S> {
     // ---- keys ----------------------------------------------------------------------
 
     pub fn on_key(&mut self, key: Key) -> Action {
+        self.trouble = None;
+        let action = self.key(key);
+        if let Some(t) = self.trouble.take() {
+            self.say(t);
+        }
+        action
+    }
+
+    fn key(&mut self, key: Key) -> Action {
         match self.page {
             Page::Show => return self.show_key(key),
             Page::Run => self.run_key(key),
@@ -1833,6 +1900,9 @@ impl<S: Shelf> Desk<S> {
             Page::Puzzles => self.puzzles_key(key),
             Page::Place => self.place_key(key),
             Page::Hunt => self.hunt_key(key),
+            Page::Programs => self.programs_key(key),
+            Page::Compute => self.compute_key(key),
+            Page::Type => self.type_key(key),
             Page::Keys => self.page = self.behind,
         }
         Action::Stay
@@ -1960,6 +2030,7 @@ impl<S: Shelf> Desk<S> {
             Key::Char('k' | 'K') => self.show_machine(),
             Key::Char('q' | 'Q') => self.show_puzzle(),
             Key::Char('h' | 'H') => self.open_hunt(),
+            Key::Char('c' | 'C') => self.open_programs(),
             Key::Char('e' | 'E' | 'd' | 'D') if self.trial().is_some() => self.try_it(),
             Key::Char('e' | 'E' | 'd' | 'D') if self.machine().is_some() => self.take_apart(),
             Key::Char('e' | 'E' | 'd' | 'D') => self.open_editor(),
@@ -2048,6 +2119,9 @@ impl<S: Shelf> Desk<S> {
 
     /// The film's universe, seen from close to one of its millions of copies.
     fn again_giant(&mut self) {
+        // It needs one large piece of memory.
+        self.universe.clear();
+        self.settle();
         self.universe.begin_with(Rc::new(starts::giant));
         self.eye = Eye { x: starts::COPY, y: starts::COPY, zoom: NEAR - 1 };
         self.follow = Follow::Nothing;
@@ -2096,9 +2170,9 @@ impl<S: Shelf> Desk<S> {
         self.drawing = Some((cells.clone(), board));
         self.start = Start::Drawing(cells, board);
         if !self.keep_drawing {
-            self.say("Not saved: there is a drawing here that this version can't read.");
+            self.trouble("Not saved: there is a drawing here that this version can't read.");
         } else if self.shelf.write(DRAWING, text.as_bytes()).is_err() {
-            self.say("Your drawing couldn't be saved.");
+            self.trouble("Your drawing couldn't be saved.");
         }
     }
 
@@ -2107,8 +2181,10 @@ impl<S: Shelf> Desk<S> {
 
     /// Another app comes to the front: don't lose what is being drawn.
     pub fn on_background(&mut self) {
-        if self.page == Page::Hunt {
-            self.keep_hunt_now();
+        match self.page {
+            Page::Hunt => self.keep_hunt_now(),
+            Page::Type => self.keep_program(),
+            _ => {}
         }
         if self.page == Page::Draw && self.edited {
             self.keep_drawing();

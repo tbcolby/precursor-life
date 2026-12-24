@@ -57,6 +57,11 @@ pub struct Hunting {
     kept_at: u64,
 }
 
+impl Puzzling {
+    /// Move to the smallest gap in memory.
+    pub(super) fn settle(&mut self) { (self.kept, self.mine) = (self.kept.clone(), self.mine.clone()); }
+}
+
 fn read<T>(shelf: &impl Shelf, key: &str, ok: impl FnOnce(&[u8]) -> Option<T>, new: impl FnOnce() -> T) -> (T, bool) {
     match shelf.read(key) {
         Ok(None) => (new(), true),
@@ -245,10 +250,10 @@ impl<S: Shelf> Desk<S> {
 
     fn write_puzzles(&mut self) {
         if !self.puzzling.keep {
-            return self.say("Not saved: the puzzles that are kept can't be read.");
+            return self.trouble("Not saved: the puzzles that are kept can't be read.");
         }
         if !serde_json::to_vec(&self.puzzling.kept).is_ok_and(|b| self.shelf.write(PUZZLE, &b).is_ok()) {
-            self.say("That couldn't be saved.");
+            self.trouble("That couldn't be saved.");
         }
     }
 
@@ -343,10 +348,10 @@ impl<S: Shelf> Desk<S> {
         h.bag.sort();
         h.kept_at = h.bag.boards;
         if !h.keep {
-            return self.say("Not saved: the finds that are kept can't be read.");
+            return self.trouble("Not saved: the finds that are kept can't be read.");
         }
         if !serde_json::to_vec(&h.bag).is_ok_and(|b| self.shelf.write(HUNT, &b).is_ok()) {
-            self.say("The finds couldn't be saved.");
+            self.trouble("The finds couldn't be saved.");
         }
     }
 
