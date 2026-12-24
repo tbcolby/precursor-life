@@ -25,7 +25,7 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 |---|---|---|
 | Opening page | ← → | The next thing |
 | | Enter | Watch it closely |
-| | `/` | The library |
+| | `M` | The library (`/` does the same) |
 | | `E` | Draw, starting from it |
 | | `R` | Another random one, or from the beginning |
 | Watching | Space, Enter | Stop and go |
@@ -40,7 +40,7 @@ Status: builds against xous-core without warnings, clippy-clean, host tests pass
 | | `W` | No edges, edges that touch, walls. It starts again |
 | | `R` | From the beginning (soup and snowflakes: a new one) |
 | | `E` | Draw |
-| | `/` | The library |
+| | `M` | The library (`/` does the same) |
 | | `S` | Keep it on your shelf, as it is now |
 | | `G` | Files, to and from a computer |
 | Library | letters | Find |

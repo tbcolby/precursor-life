@@ -353,6 +353,10 @@ fn the_library_opens_what_it_finds_and_comes_back() {
     // Back in the list with what was typed.
     keys(&mut d, &BACK.to_string());
     assert_eq!((d.page, d.find.as_str(), d.start.name()), (Page::Library, "acorn", "Acorn"));
+    // M does the same as the slash, which is harder to type.
+    let mut m = desk(&Mem::default());
+    keys(&mut m, "m");
+    assert_eq!(m.page, Page::Library);
     // Letter by letter, then out.
     keys(&mut d, &BACK.to_string().repeat(5));
     assert_eq!((d.page, d.hits.len()), (Page::Library, 140));
@@ -617,7 +621,7 @@ fn random_keys_1() { mash(31, ALL, 12) }
 #[test]
 fn random_keys_2() { mash(32, ALL, 40) }
 #[test]
-fn random_keys_4() { mash(34, "//sgE\r\r\r unat5 \u{11}\u{12}\u{8}\u{8}\u{8}\u{14}\u{14}\u{14}\u{2190}\u{2191}\u{2192}\u{2193}+9?l", 10) }
+fn random_keys_4() { mash(34, "/mMsgE\r\r\r unat5 \u{11}\u{12}\u{8}\u{8}\u{8}\u{14}\u{14}\u{14}\u{2190}\u{2191}\u{2192}\u{2193}+9?l", 10) }
 #[test]
 fn random_keys_3() { mash(33, "\r\r  zxfnn,.<>89rrwe?0l+\u{8}\u{2192}", 3) }
 

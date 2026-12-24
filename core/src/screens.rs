@@ -315,7 +315,7 @@ fn show<S: Shelf>(d: &mut Desk<S>, p: &mut Picture) {
         if i == d.choice as i32 { p.disc(x, y, 3, Ink::Dark) } else { p.fill(area(x, y, 2, 2), Ink::Dark) }
     }
     let a = if blank { "Enter draw" } else { "Enter watch it closely" };
-    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw"), "/ library   N night or day   ? all keys   Backspace leave");
+    hints(p, &format!("{a}   \u{2190} \u{2192} next one   E draw"), "M library   N night or day   ? all keys   Backspace leave");
     // The film has captions.
     if d.start == Start::Film {
         let text = match FILM.scene(d.shown).2 {
@@ -390,7 +390,7 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
     ("World", &[
         ("W", "no edges, edges that touch, walls"),
         ("E", "draw"),
-        ("/", "the library: look for a machine"),
+        ("M", "the library: look for a machine"),
         ("S", "keep this on your own shelf there"),
         ("G", "files, to and from a computer"),
         ("Backspace", "back"),

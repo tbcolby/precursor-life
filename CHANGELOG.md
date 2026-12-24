@@ -2,7 +2,7 @@
 
 ## 0.4.0: The library
 
-- **140 machines**, found by name or by what they do: press `/` and type `acorn`, `gun`, `ship c/7`, `period 5` or `1970`. Each one is alive below the list, with who found it and when. Where that isn't sure, nothing is said. No fact in it is copied: a test runs every machine and measures its period, its speed, its growth or how long it lasts.
+- **140 machines**, found by name or by what they do: press `M` and type `acorn`, `gun`, `ship c/7`, `period 5` or `1970`. Each one is alive below the list, with who found it and when. Where that isn't sure, nothing is said. No fact in it is copied: a test runs every machine and measures its period, its speed, its growth or how long it lasts.
 - Six of them turned up in a search made for this app. They may have names elsewhere.
 - **Files in and out**: `G`, and a computer in the same network can get the pattern as it is now, as RLE, .cells or .mc, and send one back. A macrocell file may hold more cells than anybody could list, and it leaps. A file that is damaged, or for another rule, is refused with a sentence that says why, and nothing changes.
 - **Your own shelf**: `S` keeps what you see under a name you choose. It is in the library with everything else. F2 there throws away, after asking.

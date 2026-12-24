@@ -818,7 +818,7 @@ impl<S: Shelf> Desk<S> {
                     },
                 };
                 self.say(match said {
-                    Ok(n) => format!("Kept: {n}. / finds it again."),
+                    Ok(n) => format!("Kept: {n}. M finds it again."),
                     Err(e) => e.into(),
                 });
             }
@@ -937,7 +937,7 @@ impl<S: Shelf> Desk<S> {
                 self.again();
             }
             Key::Char('n' | 'N') => self.turn_night(),
-            Key::Char('/') => self.open_library(),
+            Key::Char('m' | 'M' | '/') => self.open_library(),
             Key::Char('?') => self.open_keys(),
             k if k.is_back() => return Action::Leave,
             _ => {}
@@ -1073,7 +1073,7 @@ impl<S: Shelf> Desk<S> {
                 self.typed = false;
             }
             Key::Char('t' | 'T') => self.trailing = !self.trailing,
-            Key::Char('/') => self.open_library(),
+            Key::Char('m' | 'M' | '/') => self.open_library(),
             Key::Char('s' | 'S') => {
                 (self.goal, self.paused, self.page) = (None, true, Page::Name);
                 self.name = self.start.name().chars().take(LETTERS).collect();
