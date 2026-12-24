@@ -11,6 +11,7 @@
 - Settled is said when it is true for a universe without edges too: when the number of cells repeats, even while gliders fly on. If something never ends, it says how it grows.
 - Keys that changed: the arrows move the camera, so speed is on `1` to `9`, and going back and forward on `,` and `.`.
 - Your drawing and your records from 0.1 are where you left them.
+- Speed, measured in an emulator of the device at one instruction a cycle (the real one will be slower): the acorn 795 generations a second, a random soup 1,650.
 - Memory, screens included: up to 133 KB for everything that comes with the app, and up to 295 KB when a huge pattern fills all there is. Counted on a Mac by a test that fails at 320 KB.
 
 ## 0.1.0
