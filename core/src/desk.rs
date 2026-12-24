@@ -527,6 +527,10 @@ impl<S: Shelf> Desk<S> {
                 }
             }
             Key::Char('e' | 'E' | 'd' | 'D') => {
+                if self.start == Start::Film {
+                    // One copy is enough to draw in.
+                    self.start = Start::Pattern(3);
+                }
                 self.again();
                 self.paused = true;
                 self.open_editor();
@@ -750,7 +754,7 @@ impl<S: Shelf> Desk<S> {
         let near = |v: i64| i32::try_from(v).ok().filter(|v| v.abs() < 1 << 20);
         if self.universe.pack().is_none() {
             self.paused = true;
-            return self.say("Too big to draw in. Go back with < first.");
+            return self.say(if self.start == Start::Film { "Too big to draw in. R-pentomino is one alone." } else { "Too big to draw in. Go back with < first." });
         }
         let (Some(x), Some(y)) = (near(self.eye.x), near(self.eye.y)) else {
             self.paused = true;

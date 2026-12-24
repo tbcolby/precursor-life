@@ -273,6 +273,18 @@ fn what_cannot_leap_says_so() {
 }
 
 #[test]
+fn drawing_from_the_film_takes_one_copy() {
+    let mut d = desk(&Mem::default());
+    keys(&mut d, "e");
+    assert_eq!((d.page, d.universe.population()), (Page::Draw, 5));
+    // From inside the giant it is refused, with a word.
+    let mut d = desk(&Mem::default());
+    keys(&mut d, "\re");
+    assert_eq!((d.page, d.universe.population()), (Page::Run, 26_214_400));
+    assert!(d.say.is_some());
+}
+
+#[test]
 fn faster_and_faster() {
     let (mut d, mut now) = (desk(&Mem::default()), 0);
     // The gun, then + as often as there are speeds, a few pictures at each.
